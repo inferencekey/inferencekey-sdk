@@ -42,6 +42,9 @@ requests at a time, and then:
 - **Driver**: CUDA 13 (driver 580 or newer): vLLM 0.34.0 brings torch 2.14 cu130.
 - **Context**: the model card's `max_context` is 8,192 tokens.
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy
+Hy-MT3](https://docs.inferencekey.com/en/deploy/hy-mt3/).
+
 ## Measured on one RTX A6000 48 GB (2026-12-02)
 
 | What | Value |

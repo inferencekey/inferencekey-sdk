@@ -1,0 +1,206 @@
+---
+title: How to deploy Hy-MT3
+description: "Deploy the Hy-MT3-30B-A3B translation model (FP8) with vLLM on one 48 GB NVIDIA GPU: self-hosted or on InferenceKey. Tested on RTX A6000 and RTX 5090."
+sidebar:
+  label: Hy-MT3 (translation MoE)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Hy-MT3** by Tencent Hunyuan (Apache-2.0) is a family of translation models covering 102 languages. This guide deploys the largest one, **Hy-MT3-30B-A3B**, a 30B-total, 3B-active mixture-of-experts, from its official FP8 build. It is a dedicated translator: no system prompt, no thinking, and a set of prompt templates from the authors for glossaries, styles, delimiters and structured data such as game string tables. This guide serves it with stock vLLM on one NVIDIA GPU in two ways, both with the InferenceKey SDK example: **self-hosted**, running `vllm serve` by hand, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-02 on an RTX A6000 48 GB and on a real RTX 5090 32 GB.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU with 48 GB (RTX A6000, L40S, RTX 6000 Ada) for full speed. It ran on a real RTX A6000 48 GB (Ampere), where vLLM serves the FP8 weights with its Marlin weight-only kernels; Ada and newer cards run FP8 natively (we did not measure an Ada card). A real RTX 5090 32 GB does not start it without CPU offload: no memory is left for the KV cache. With `--cpu-offload-gb 3` it runs, at 7.2 tok/s. |
+| **Smaller cards** | For a 16 to 24 GB card, use the family's **Hy-MT3-7B-FP8**: it ran under a 16 GB cap on the A6000 (emulated, not a real 16 GB card) at 78 tok/s. |
+| **Disk** | 30.6 GB for the FP8 weights (7 shards plus `kv_cache_scales.safetensors`). Our worker had 100 GB. |
+| **Runtime** | Linux and a CUDA 13 driver (580 or newer; we ran 595.112.07). vLLM 0.34.0 from PyPI, which brings torch 2.14 cu130. vLLM has served this architecture (`hy_v3`) since 0.32, so the model card's "build vLLM from source" is not needed. |
+| **Inputs** | Text, through the OpenAI chat API, with the authors' prompt template as the user message. Context: 8,192 tokens (the model card's `max_context`). |
+| **Licence** | Apache-2.0, not gated. Placeholders can slip in some of the newly supported languages, and invented names change from run to run without a glossary: check every string before you ship it. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/hy-mt3-30b-a3b-fp8-translation-vllm-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/hy-mt3-30b-a3b-fp8-translation-vllm-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy-mt3-30b-a3b-fp8-translation-vllm-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, waits until ready, opens the assignment to 16 requests at a time, translates a string table, a quest text with a glossary and a 48-string batch, saves `outputs/answers.json` and deletes the workload. |
+| [`strings.en.json`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy-mt3-30b-a3b-fp8-translation-vllm-private-nvidia/strings.en.json) | A fictional game's 12-string UI table, with `{vars}`, `%d`, `<color>` tags and `[tokens]`. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy-mt3-30b-a3b-fp8-translation-vllm-private-nvidia/.env.example) | The variables `main.py` reads, including target language, parallelism, GPU share, context and extra vLLM flags. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy-mt3-30b-a3b-fp8-translation-vllm-private-nvidia/requirements.txt) | Client side: the SDK and `requests`. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy-mt3-30b-a3b-fp8-translation-vllm-private-nvidia/.gitignore) | Keeps `.env` and `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy-mt3-30b-a3b-fp8-translation-vllm-private-nvidia/README.md) | Compatibility, the exact command, a curl request, every number we measured and the troubleshooting notes. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/hy-mt3-30b-a3b-fp8-translation-vllm-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+This path runs the engine directly: vLLM serves an OpenAI-compatible API on your own machine, with no account and no platform. The SDK comes in on Option 2.
+
+<Steps>
+
+1. Create a virtual environment and install the same vLLM release the example uses. Keep the venv active: vLLM needs its `ninja` on `PATH` at warm-up.
+
+   ```bash
+   python -m venv .venv && . .venv/bin/activate
+   pip install vllm==0.34.0
+   ```
+
+2. Start vLLM with the example's command, plus a host and port (on InferenceKey the worker adds them). The first start downloads the 30.6 GB of weights and compiles the model:
+
+   ```bash
+   vllm serve tencent/Hy-MT3-30B-A3B-FP8 --revision 2f9b56b50b9e0697853a625db6766219493fb96d \
+     --tensor-parallel-size 1 --max-model-len 8192 --gpu-memory-utilization 0.92 --max-num-seqs 32 \
+     --host 127.0.0.1 --port 8000
+   ```
+
+   On a 32 GB card it only starts with CPU offload, a smaller window and an FP8 KV cache, and it is slow: `--max-model-len 4096 --gpu-memory-utilization 0.95 --max-num-seqs 8 --kv-cache-dtype fp8 --cpu-offload-gb 3`.
+
+3. Wait until `curl -s http://127.0.0.1:8000/health` answers, then send a string with the authors' default template as the user message (no system prompt) and their sampling for the 30B model:
+
+   ```python
+   from openai import OpenAI
+
+   client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="unused")
+   r = client.chat.completions.create(
+       model="tencent/Hy-MT3-30B-A3B-FP8",
+       messages=[{"role": "user", "content": "Translate the following text into Spanish. Note that you should "
+                                             "only output the translated result without any additional "
+                                             "explanation:\n\nPress [KEY_DASH] to dash through the waves."}],
+       max_tokens=512, temperature=0.7, top_p=1.0,
+   )
+   print(r.choices[0].message.content)
+   ```
+
+4. The translation is in `content`, with nothing around it. For glossaries and JSON string tables, use the authors' other templates; `main.py` has them as `TERMS` and `STRUCTURED`.
+
+</Steps>
+
+<Aside type="note">
+The same `vllm serve` command, with vLLM 0.34.0 from PyPI, ran through the InferenceKey worker on a real RTX A6000 on 2026-12-02. On the same day we also ran `vllm serve` by hand on the GPU hosts for the smaller-card tests (memory caps on the A6000, and a real RTX 5090) and sent it the same string table and glossary requests over plain HTTP. We did not run the OpenAI client snippet above against a bare server.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same command runs on your registered NVIDIA worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code. The worker installs vLLM 0.34.0 itself.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`, scopes `workload:read`, `workload:write` and `assignment:write`), a data-plane key (`ik_live_`) whose allowed endpoints include this workload, your project slug and your worker id (48 GB, CUDA 13 driver). See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   cp .env.example .env
+   pip install -r requirements.txt
+   ```
+
+2. Deploy and call it. `main.py` runs `ensure()`, waits until vLLM serves, lets the worker hand 16 requests at a time to vLLM, runs the calls, saves `outputs/answers.json` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` for the built-in `vllm` backend:
+
+```python
+import os
+
+from inferencekey import (
+    Backend,
+    DataClient,
+    ExecutionPolicy,
+    InferenceKeyError,
+    ManagementClient,
+    WorkloadSpec,
+)
+
+MODEL = "tencent/Hy-MT3-30B-A3B-FP8"
+REVISION = "2f9b56b50b9e0697853a625db6766219493fb96d"
+CONTEXT = int(os.environ.get("HYMT3_CONTEXT", "8192"))
+GPU_UTIL = os.environ.get("HYMT3_GPU_UTIL", "0.92")
+MAX_SEQS = int(os.environ.get("HYMT3_MAX_SEQS", "32"))
+
+COMMAND = (
+    f"vllm serve {MODEL} --revision {REVISION} --tensor-parallel-size 1 "
+    f"--max-model-len {CONTEXT} --gpu-memory-utilization {GPU_UTIL} --max-num-seqs {MAX_SEQS}"
+)
+if os.environ.get("HYMT3_EXTRA_ARGS"):
+    COMMAND += " " + os.environ["HYMT3_EXTRA_ARGS"]
+
+VLLM_VERSION = "0.34.0"
+
+SLUG = "hy-mt3-30b"
+
+mgmt = ManagementClient.from_env()
+spec = WorkloadSpec(
+    name="Hy-MT3-30B-A3B (FP8, vLLM)",
+    slug=SLUG,
+    model=MODEL,
+    backend=Backend.VLLM,
+    command=COMMAND,
+    vllm_version=VLLM_VERSION,
+    task_type="text2text",
+    # Pin to your NVIDIA worker (48 GB). Never hard-code the id.
+    worker_id=os.environ["IK_WORKER_ID"],
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is an OpenAI chat request to `POST {base}/endpoint/{project}/hy-mt3-30b/v1/chat/completions` with the `ik_live_` key, or `DataClient.from_env().endpoint("hy-mt3-30b").generate_text(...)` from the SDK. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy-mt3-30b-a3b-fp8-translation-vllm-private-nvidia/README.md#what-it-does) has the command and a curl request.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-02, official FP8 weights, vLLM 0.34.0, temperature 0.7 and top_p 1.0, through the endpoint unless the row says otherwise:
+
+| What | Result |
+| --- | --- |
+| Ready after `ensure()` (real RTX A6000 48 GB, fresh worker) | 365 s: vLLM install 167 s, weights 14 s, load 22 s (28.64 GiB on the card), engine init 122 s (torch.compile 33 s) |
+| KV cache at `--gpu-memory-utilization 0.92` (A6000) | 14.45 GiB = 153,600 tokens (18.75 requests of 8,192 at once) |
+| One request (A6000) | 116 to 117 tok/s, first token 0.13 to 0.26 s |
+| 12-string game UI table in one request (A6000) | 3.2 to 4.9 s; valid JSON and same keys in 10 of 10 languages; placeholders kept in 119 of 120 strings |
+| Batch, 96 strings (12 x 8 languages), 16 at a time (A6000) | 8.0 s: 12 strings/s, 305 tok/s; placeholders kept in 95 of 96 |
+| Glossary template (A6000 and the emulated caps) | "Ember Shard" and "Tidewardens" came out as the glossary said in 7 of 7 runs, in Spanish and German |
+| Real RTX 5090 32 GB (direct `vllm serve`) | Does not start without offload, even with an FP8 KV cache and a 4,096 window: no memory for the KV cache. With `--cpu-offload-gb 3`: 7.2 tok/s, table 12 of 12 in 52.1 s |
+| 32 GB cap, emulated on the A6000 (direct `vllm serve`) | util 0.67: 116.4 tok/s, 32,565 MiB serving. Inconclusive: loading took up to 48,535 MiB for a moment |
+| 24 GB cap, emulated on the A6000 (direct `vllm serve`) | `--cpu-offload-gb 8`, util 0.50: 22.0 tok/s, 24,281 MiB serving. Inconclusive: loading took up to 47,509 MiB for a moment |
+| Hy-MT3-7B-FP8 under a 16 GB cap, emulated on the A6000 (direct `vllm serve`) | util 0.33: 15,385 MiB peak, 78 tok/s, 25 strings/s batched, placeholders kept in 95 of 96 |
+
+- Across the main bench, 214 of 216 strings kept every placeholder. The two slips were in newly supported languages: Icelandic `<b>` lost its `>` once, Basque turned `{item_name}` into `{Eitema_name}` once.
+- Without a glossary, invented names changed from run to run: "Tidewardens" became "Guardacuellas" in one Spanish run and "Guardacorrientes" in the next; German kept the English word.
+- On Ampere, vLLM briefly takes 42 to 48 GB while it repacks the FP8 weights for its Marlin kernels, before settling under the cap. That is why the emulated 32 GB and 24 GB rows do not prove that a real card of that size can load it.
+- Basque was the weakest language in our read (a garbled clause in a lore paragraph, a Spanish word in the table). This is our read, not a benchmark.
+
+## Troubleshooting
+
+- **`ValueError: To serve at least one request with the model's max seq len (8192) ...` or `No available memory for the cache blocks` at start.** The card is too small for the weights plus the KV cache (a 32 GB card). Use a 48 GB card, add `--cpu-offload-gb 3 --kv-cache-dtype fp8` with a 4,096 window (on InferenceKey: `HYMT3_EXTRA_ARGS` and `HYMT3_CONTEXT=4096`; it is slow), or switch to Hy-MT3-7B-FP8.
+- **`FileNotFoundError: ... 'ninja'` at warm-up when you run vLLM by hand.** Put the venv's `bin` on `PATH` (activate it). The worker's own install does this for you.
+- **The first start on an RTX 5090 spends about 13 minutes compiling FlashInfer kernels** (`Building JIT module gemm_sm120`, `fused_moe_120`). We saw it on the 5090; that start then failed for memory, as above.
+- **A placeholder or tag comes back broken.** It happened in 2 of 216 strings, in Basque and Icelandic. Check every placeholder before you ship a string, as `main.py` does with its `check_table()`.
+- **Proper names change between runs.** Use the authors' terminology template (`TERMS` in `main.py`) for every proper name.
+- **Many short strings go through one at a time.** Open the assignment to several requests: `main.py` sets `max_in_flight` to 16, which needs the SDK token's `assignment:write` scope, so vLLM can batch them.
+
+## FAQ
+
+**How much GPU memory does Hy-MT3-30B-A3B need?** With the official FP8 build, 48 GB for full speed: the weights take 28.64 GiB on the card and the KV cache got 14.45 GiB on an RTX A6000 at `--gpu-memory-utilization 0.92`.
+
+**Does Hy-MT3 run on a 32 GB or 24 GB card?** The 30B FP8 does not start on a real RTX 5090 32 GB without offload; with `--cpu-offload-gb 3` it answered right at 7.2 tok/s. We did not test a real 24 GB card. For 16 to 24 GB, use Hy-MT3-7B-FP8, which ran under an emulated 16 GB cap at 78 tok/s.
+
+**Can I use Hy-MT3 commercially?** The model card releases it under Apache-2.0, and the weights are not gated.
+
+**Does it work with the OpenAI API?** Yes. vLLM serves `/v1/chat/completions`. Send the authors' template as the user message, with no system prompt.
+
+## Read more
+
+<LinkCard title="Full write-up: Hy-MT3 on one 48 GB card" href="https://inferencekey.com/research/hy-mt3-translation-moe-one-card" description="The game string tables in 10 languages, the glossary test, the batch speed and the smaller-card ladder." />
+<LinkCard title="Video: Hy-MT3 translates a game string table" href="https://youtu.be/FQE9ruTnomQ" description="The deploy, the string table, the glossary and the batch, with the numbers on screen." />
+<LinkCard title="The example on GitHub" href="https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/hy-mt3-30b-a3b-fp8-translation-vllm-private-nvidia" description="main.py, the string table and every number we measured." />
+<LinkCard title="Hy-MT3-30B-A3B-FP8 on Hugging Face" href="https://huggingface.co/tencent/Hy-MT3-30B-A3B-FP8" description="The authors' model card, weights and licence." />
