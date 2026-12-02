@@ -1,0 +1,14 @@
+{
+  "ui.welcome": "Welcome back, {player_name}! You have {gold} gold.",
+  "ui.inventory_full": "Your inventory is full (%d/%d slots).",
+  "quest.ember.title": "<b>The Ember Shard</b>",
+  "quest.ember.desc": "Bring the <color=#FFAA00>Ember Shard</color> to Captain Ilsa before nightfall.\nThe Tidewardens are watching.",
+  "combat.crit": "Critical hit! {damage} damage to {target}.",
+  "shop.confirm": "Buy {item_name} for {price} gold?",
+  "dialog.ilsa_1": "Keep your blade dry and your lantern lit, {player_name}. The tide turns at midnight.",
+  "achievement.unlocked": "Achievement unlocked: [icon:trophy] {achievement}",
+  "error.network": "Connection lost. Retrying in ${seconds} s...",
+  "tutorial.dash": "Press [KEY_DASH] to dash through the waves.",
+  "ui.level_up": "Level up! You are now level %s.",
+  "quest.reward": "Reward: {xp} XP and 1x <i>Tidewarden Cloak</i>"
+}
