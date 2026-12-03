@@ -1,0 +1,16 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker into the
+# backend's own venv). The client side (main.py) only needs the SDK,
+# `requests` and Pillow, see README.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The authors' Diffusers pipeline, pinned to the commit we tested (2026-12-02).
+# It pulls diffusers>=0.41, transformers>=5.20,<6, accelerate and huggingface-hub<2.
+kandinsky-image-sr @ https://github.com/kandinskylab/kandinsky-image-sr/archive/328b8a2ea9f71b76233439f5e29f07581e754ac3.tar.gz
+torch==2.14.1
+hf_xet
+Pillow>=10.0
+
+# Only for KSR_TRANSFORMER=gguf-q8 (the authors' GGUF Q8_0 transformer).
+gguf>=0.19,<1
