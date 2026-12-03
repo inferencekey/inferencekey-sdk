@@ -29,6 +29,8 @@ your NVIDIA worker. One request = one image in, one image out.
   5.5 GB, weights 8.1 GB, plus 4.2 GB for the GGUF file).
 - Backend: custom (`kandinsky-imagesr`)   Policy: `fixed`
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy Kandinsky ImageSR 2.0](https://docs.inferencekey.com/en/deploy/kandinsky-imagesr-2/).
+
 ## What we measured (2026-12-03, one RTX 5080 16 GB)
 Warm calls, BF16, PyTorch SDPA, eager (no compilation), one tile at a time.
 "GPU time" is the pipeline call; the round trip adds JPEG/PNG encoding and the

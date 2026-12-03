@@ -1,0 +1,204 @@
+---
+title: How to deploy Kandinsky ImageSR 2.0
+description: "Deploy the Kandinsky ImageSR 2.0 upscaler (x1, x2, x4, up to 8192 px) on one 16 GB NVIDIA GPU: self-hosted or on InferenceKey. Tested on an RTX 5080."
+sidebar:
+  label: Kandinsky ImageSR 2.0 (image upscaling)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Kandinsky ImageSR 2.0** by Kandinsky Lab (MIT; the bundled VAE comes from FLUX.1-schnell, Apache-2.0) is a one-step diffusion super-resolution model. One checkpoint does three jobs: **x1** enhances an image at its own size (JPEG repair, soft focus), **x2** and **x4** upscale it. It works on 1024-pixel output tiles, so a 2048 x 2048 photo becomes an 8192 x 8192 print on one card. This guide deploys it on one NVIDIA GPU in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-03 on a real RTX 5080 16 GB, and under 12 GB and 8 GB memory caps on the same card.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU. 16 GB runs everything as shipped (real RTX 5080: 14.1 GB peak on the card for an 8K output). A 12 GB budget makes the 8K output with `KSR_COMPILE_VAE_DECODER=1`, and an 8 GB budget with the authors' GGUF Q8_0 transformer, the compiled VAE decoder and `expandable_segments`. Both are emulated with a PyTorch memory cap on the RTX 5080: no real 8 or 12 GB card was in stock. A 6 GB budget did not start. |
+| **Driver** | NVIDIA driver 580 or newer (the backend installs CUDA 13.0 wheels). |
+| **Disk** | About 15 GB: the backend's venv 5.5 GB, the weights 8.1 GB, plus 4.2 GB for the GGUF file if you use it. |
+| **Python** | The backend runs on CPython 3.12 (it accepts 3.10 to 3.12) with torch 2.14.1, diffusers 0.43.0 and the authors' `kandinsky-image-sr` package pinned to commit `328b8a2e`. |
+| **Inputs** | One image per request, JPEG or PNG, up to 2048 x 2048 and about 2 MB. Outputs are limited to 8192 x 8192 by the backend. |
+| **Licence** | MIT (transformer and pipeline), Apache-2.0 (VAE). Not gated. It is a generative upscaler: it can redraw small text, so check numbers and lettering by eye. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia/backend.py) | The custom backend: downloads the weights, runs the authors' Diffusers pipeline and keeps the answer under the message size limit. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, `kandinsky-image-sr` at the tested commit, `torch==2.14.1`, `gguf`, ...). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, runs three upscales of one image and saves them to `outputs/`. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`sample-input.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia/sample-input.jpg) | A 512 x 341 public-domain NASA photo, used when you pass no image. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia/.env.example) | The variables `main.py` and `publish.py` read, with placeholders, plus the settings for 12 GB and 8 GB cards. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia/.gitignore) | Keeps `.env`, `dist/` and `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia/README.md) | The full request format, every option and every number we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment and install the backend's dependencies (the SDK is the `inferencekey` line; see [Custom backends](/en/guides/custom-backends/) for how to install it today):
+
+   ```bash
+   python3.12 -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. `setup()` downloads the 8.1 GB checkpoint to the Hugging Face cache, loads it on the GPU and upscales one small grey image so that "ready" means loaded. For a 12 GB or 8 GB card, export the variables from `.env.example` first (`KSR_COMPILE_VAE_DECODER=1`, and for 8 GB also `KSR_TRANSFORMER=gguf-q8` and `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`):
+
+   ```bash
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:KandinskyImageSRBackend
+   ```
+
+3. Wait until it is ready, then send one image: base64 JPEG or PNG, the upscale factor (1, 2 or 4) and the creativity (0 to 8, default 4).
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # 200 once setup() has finished
+
+   python - <<'EOF' > request.json
+   import base64, json
+   b64 = lambda p: base64.b64encode(open(p, "rb").read()).decode()
+   print(json.dumps({"id": "upscale-1", "input": {
+       "image": b64("sample-input.jpg"),
+       "upscale_factor": 4,
+       "creativity": 2}}))   # keep it low on anything with text
+   EOF
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" --data-binary @request.json > reply.json
+   ```
+
+4. `reply.json` holds the upscaled image in `output.data[0].b64_json` (JPEG by default; ask for `"output_format": "png"`), the full size in `output.width` and `output.height`, what came back in `output.returned_width` and `output.returned_height` (smaller only for very large outputs, see Troubleshooting), plus `output.seconds`, `output.tiles` and `output.vram_peak_mib`. Save the image with:
+
+   ```bash
+   python -c "import base64, json; r = json.load(open('reply.json')); open('upscaled.jpg', 'wb').write(base64.b64decode(r['output']['data'][0]['b64_json']))"
+   ```
+
+</Steps>
+
+<Aside type="caution">
+We did not run this self-hosted path ourselves. The authors ship no tiny or random checkpoint to run it on a CPU, the backend refuses to start without CUDA, and the GPU we tested on was gone before we served `backend.py` by hand. What we did run, on 2026-12-03, is this exact `backend.py` behind an InferenceKey worker on a real RTX 5080, which starts it with the same `python -m inferencekey.backend.serve` runtime: every number below comes from there. The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered GPU worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`, scopes `workload:read` and `workload:write`), a data-plane key (`ik_live_`), your project slug and your worker id. See [Tokens](/en/quickstart/tokens/). For a 12 GB or 8 GB card, uncomment the `KSR_*` lines there: `main.py` passes them to the backend in the workload's `config.env`.
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Publish the backend once (or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, runs x4 at creativity 4, x4 at creativity 0 and x1 at creativity 4, writes the results to `outputs/` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py photo.jpg   # or no argument: sample-input.jpg
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+mgmt = ManagementClient.from_env()
+# Reaches the backend as env vars, plus how long the worker waits for
+# setup() (venv with torch + 8.1 GB of weights + one warm-up tile) and for one image.
+keys = ("KSR_TRANSFORMER", "KSR_OFFLOAD", "KSR_VRAM_LIMIT_GIB", "KSR_COMPILE_VAE_DECODER", "KSR_WARMUP",
+        "PYTORCH_CUDA_ALLOC_CONF")
+backend_env = {k: os.environ[k] for k in keys if os.environ.get(k)}
+config = {"ready_timeout_secs": 2400, "request_timeout_secs": 900, "env": backend_env}
+spec = WorkloadSpec(
+    name="Kandinsky ImageSR 2.0 upscaler",
+    slug=SLUG,
+    model="kandinskylab/Kandinsky-ImageSR-2.0",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    # Must match the backend package; text2image puts it behind /v1/images/generations.
+    task_type="text2image",
+    worker_id=os.environ["IK_WORKER_ID"],
+    config=config,
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=2400)
+```
+
+`SLUG` and `BACKEND_SLUG` are both `kandinsky-imagesr` unless you override them. A call is a JSON request to `POST {base}/endpoint/{project}/kandinsky-imagesr/v1/images/generations` with the `ik_live_` key, the base64 image, `upscale_factor` and `creativity`; the answer has the OpenAI images shape (`data[0].b64_json`) plus the sizes and timings. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia/README.md#the-request) has the full format, a `curl` line and the optional fields (`crop`, `save_full`, `output_format`, `overlap`).
+
+## What we measured
+
+On an InferenceKey worker with a real RTX 5080 16 GB, 2026-12-03, BF16, PyTorch SDPA, eager (no compilation), warm calls. "GPU time" is the pipeline call; the round trip adds encoding and the transfer through the endpoint.
+
+| Case | GPU time | Round trip | Peak on the card |
+| --- | --- | --- | --- |
+| Ready after `ensure()` on a fresh worker | | 99.9 s (venv 73 s, `setup()` 21.7 s) | |
+| One 1024 x 1024 tile (x4 from 256 px) | 0.92 s | 2.2 to 3.8 s | 13,110 MiB |
+| 640 x 427 to 2560 x 1708 (x4, 6 tiles) | 5.46 s | 8.35 s | 13,110 MiB |
+| 2048 x 2048 to 4096 x 4096 (x2, 25 tiles) | 22.67 s | 28.89 s | 14,136 MiB |
+| 2048 x 2048 to 8192 x 8192 (x4, 121 tiles) | 109.55 s | 124.17 s | 14,136 MiB |
+
+Under PyTorch memory caps on the same RTX 5080 (emulated smaller cards, not real ones), 2048 to 8192:
+
+| Budget | Settings | 8K output | Peak on the card |
+| --- | --- | --- | --- |
+| 12 GB (cap 11.0 GiB) | as shipped | out of memory (small images fine) | 11,204 MiB |
+| 12 GB (cap 11.0 GiB) | `KSR_COMPILE_VAE_DECODER=1` | 98.6 s | 11,294 MiB |
+| 12 GB (cap 11.0 GiB) | `KSR_TRANSFORMER=gguf-q8` | 114.9 s | 10,440 MiB |
+| 8 GB (cap 7.0 GiB) | GGUF Q8_0 + compiled decoder + `expandable_segments:True` | 103.7 s | 7,242 MiB |
+| 6 GB (cap 5.0 GiB) | same, or BF16 with CPU offload | out of memory at warm-up | |
+
+- About 0.9 s per 1024-pixel tile, so the time grows with the output area: 121 tiles took 109.5 s.
+- The capped outputs matched the uncapped run at 48.5 to 66.7 dB PSNR, with the same text.
+- Small text is the risk. On a proof label we drew, downscaled to 256 px and upscaled x4, creativity 0 and 4 kept "Order 4471-B" and **creativity 8 wrote "4471-8"**. A line of 5-pixel characters came out sharp but wrong at every creativity level.
+- The authors report 19.56 s for 2048 to 8192 on one compiled H100. We did not reproduce it: our eager RTX 5080 took 109.5 s.
+
+## Troubleshooting
+
+- **An 8K call ends in 504 `inference_timeout` after 5 minutes on InferenceKey.** The result travels in one message of at most 8 MB, and an early version of the backend sent a 3.4 MB image plus a separate crop: 8,400,752 bytes, refused. Backend 0.1.1 and later keep all images of one answer under one 3.3 MB budget. Use the current `backend.py`.
+- **The 8K output comes back as a 4096 px JPEG.** The full 8K PNG is 84 MB and cannot fit one answer, so the backend returns a preview and says so (`returned_width` smaller than `width`). Add `crop` to get one region at 100 %, or `save_full: true` to keep the full PNG on the worker's disk.
+- **`OutOfMemoryError` on an 8K output with a 12 GB card.** The VAE decode of the large image does not fit. Set `KSR_COMPILE_VAE_DECODER=1` (98.6 s for the 8K in our capped run) or `KSR_TRANSFORMER=gguf-q8`.
+- **Out of memory at warm-up with an 8 GB card.** It needs all three settings together: `KSR_TRANSFORMER=gguf-q8`, `KSR_COMPILE_VAE_DECODER=1` and `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`. BF16 with `KSR_OFFLOAD=model` does not fit 8 GB: the 7.39 GiB transformer moves to the card whole.
+- **The first call is about 20 s slower with `KSR_COMPILE_VAE_DECODER=1`.** That is the compile; later calls are the fastest we measured.
+- **A digit or letter changed in the output.** High creativity redraws small text (a B became an 8 at creativity 8). Use creativity 0 to 2 on labels, documents and anything with numbers, and have a person check them.
+- **JPEG blocks are still there after x1.** On a photo saved at JPEG quality 12, edges got crisper but 8 x 8 blocks stayed visible in flat areas.
+
+## FAQ
+
+**How much GPU memory does Kandinsky ImageSR 2.0 need?** As shipped, 13.1 GB on the card for small images and 14.1 GB for an 8192 x 8192 output, so a 16 GB card runs everything (tested on a real RTX 5080). With the settings above, a 12 GB and an 8 GB budget also made the 8K output, under emulated memory caps.
+
+**Does it run on an 8 GB card?** Under a 7 GiB PyTorch cap on the RTX 5080, yes: with the GGUF Q8_0 transformer, the compiled VAE decoder and `expandable_segments`, the 8K output took 103.7 s with a 7,242 MiB peak. No real 8 GB card was free to confirm it, and a real small card is slower silicon than an RTX 5080. A 6 GB budget did not start.
+
+**Can I use Kandinsky ImageSR 2.0 commercially?** The model card releases the transformer and pipeline under MIT, and the bundled VAE comes from FLUX.1-schnell under Apache-2.0. The weights are not gated.
+
+**Does it work with the OpenAI API?** On InferenceKey it sits behind `/v1/images/generations` and answers in the OpenAI images shape (`data[0].b64_json`), but the request body is its own: a base64 `image`, `upscale_factor` and `creativity`. Send it with `requests` or `curl`, as `main.py` and the README do.
+
+## Read more
+
+<LinkCard title="Full write-up: an 8K print in 110 seconds on one 16 GB card" href="https://inferencekey.com/research/kandinsky-imagesr-upscale-8k-one-card" description="The proof label, the 8K print, the memory ladder and the B that became an 8." />
+<LinkCard title="Video: can one card make 8K prints?" href="https://youtu.be/TskQUUBfLD4" description="The deploy, the proof label and the 8K print, with the numbers on screen." />
+<LinkCard title="The example on GitHub" href="https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/kandinsky-imagesr-2-upscale-custom-backend-private-nvidia" description="backend.py, main.py and every number we measured." />
+<LinkCard title="Kandinsky ImageSR 2.0 on Hugging Face" href="https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0" description="The authors' model card, weights and licence." />
