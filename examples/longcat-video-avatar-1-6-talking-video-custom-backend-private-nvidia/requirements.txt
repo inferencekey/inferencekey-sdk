@@ -1,0 +1,51 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker into the
+# backend's own venv, Python 3.10 like the authors' conda recipe). The client
+# side (main.py) only needs the SDK and `requests`, see README.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The authors' stack (LongCat-Video README): PyTorch 2.6 for CUDA 12.4 and
+# FlashAttention 2.7.4.post1 (the prebuilt wheel for that torch, so nothing
+# compiles on the GPU box).
+--extra-index-url https://download.pytorch.org/whl/cu124
+torch==2.6.0+cu124
+torchvision==0.21.0+cu124
+torchaudio==2.6.0+cu124
+flash-attn @ https://github.com/Dao-AILab/flash-attention/releases/download/v2.7.4.post1/flash_attn-2.7.4.post1+cu12torch2.6cxx11abiFALSE-cp310-cp310-linux_x86_64.whl
+
+# requirements.txt of github.com/meituan-longcat/LongCat-Video (without streamlit/pyarrow, only for its web demo)
+numpy==1.26.4
+transformers==4.41.0
+loguru==0.7.2
+diffusers==0.35.1
+einops==0.8.0
+ftfy==6.2.0
+psutil==6.0.0
+av==12.0.0
+opencv-python-headless==4.9.0.80
+imageio==2.37.0
+imageio-ffmpeg==0.6.0
+
+# requirements_avatar.txt of the same repo (libsndfile1, tritonserverclient,
+# openai and the like are not needed to run the model and are left out)
+scikit-learn==1.6.1
+scikit-image==0.25.2
+scipy==1.15.3
+soundfile==0.13.1
+soxr==0.5.0.post1
+librosa==0.11.0
+audio-separator==0.30.2
+pyloudnorm==0.1.1
+onnx==1.18.0
+onnxruntime-gpu==1.20.2
+sympy==1.13.1
+
+# without accelerate, transformers/diffusers build every model in fp32 on the CPU first
+# ("Defaulting to low_cpu_mem_usage=False") and each load takes minutes longer
+accelerate==1.6.0
+# triton 3.2 (pulled in by torch 2.6) imports setuptools, which a uv venv does not ship
+setuptools<81
+huggingface-hub>=0.34,<1.0
+hf_xet
+Pillow>=10
