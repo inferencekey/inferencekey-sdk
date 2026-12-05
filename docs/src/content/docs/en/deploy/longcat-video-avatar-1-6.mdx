@@ -1,0 +1,210 @@
+---
+title: How to deploy LongCat-Video-Avatar 1.6
+description: "Deploy LongCat-Video-Avatar 1.6 (one photo and a speech track in, a talking video out) on one 80 GB NVIDIA GPU: self-hosted or on InferenceKey. Tested on A100."
+sidebar:
+  label: LongCat-Video-Avatar 1.6 (talking video)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**LongCat-Video-Avatar 1.6** by Meituan's LongCat team (MIT, weights and code, not gated) is an audio-driven avatar model: give it one image of a person and a speech track, and it makes a video of that person saying it, with lip sync, head movement and hand gestures. The clip grows segment by segment ("video continuation") while keeping the same face. This guide deploys it on one NVIDIA GPU in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. In both cases the backend runs the authors' own single-person script unchanged. We tested it on 2026-12-05 on a real A100-SXM4-80GB.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU with 80 GB for the bf16 model. On a real A100-SXM4-80GB the peak on the card was 63,064 MiB (3 segments at 480p). The official INT8 DiT under a 44.5 GiB cap (an emulated 48 GB card, not a real one) did not finish: it was still loading after 8 min 49 s when we stopped it. No real 48 GB card was in stock, and we did not try anything smaller. |
+| **Driver** | The test card ran NVIDIA driver 595.112.07 (CUDA 13.2). The backend installs PyTorch 2.6.0 for CUDA 12.4. |
+| **Disk** | About 63 GB of weights on a local disk (umT5-XXL text encoder 22.7 GB, bf16 DiT 31.7 GB, two LoRAs of 2.5 GB, Whisper-large-v3, the VAE and the vocal separator), plus 15.9 GB if you also fetch the INT8 DiT. Never a network volume. |
+| **Python** | 3.10 only (`requires_python >=3.10,<3.11`, like the authors' recipe). We ran Python 3.10.20 with torch 2.6.0+cu124, flash-attn 2.7.4.post1 (prebuilt wheel), transformers 4.41.0, diffusers 0.35.1 and the authors' code at commit `58eb336e`. |
+| **Inputs** | One image of the person (PNG or JPEG) and the speech (WAV, MP3 or FLAC). One segment is 93 frames at 25 fps (3.7 s); each extra segment adds 80 frames (3.2 s). Output at 480p is 544 x 736. |
+| **Licence** | MIT (Meituan). The model animates whatever face it is given: only use photos and voices you have the right to use. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia/backend.py) | The custom backend: fetches the authors' code and about 63 GB of weights at pinned revisions, runs their script in one subprocess per request and returns the MP4 in 2 MB parts. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, `torch==2.6.0+cu124`, the flash-attn wheel, the authors' stack, `accelerate==1.6.0`, `setuptools`, ...). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, makes one clip, polls it by `clip_id`, fetches and checks the MP4 and deletes the workload. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`presenter.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia/presenter.jpg) | A synthetic portrait made by an image model (no real person), the default image. |
+| [`speech.wav`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia/speech.wav) | 8.9 s of synthetic speech from a local text-to-speech voice, the default audio. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia/.env.example) | The variables `main.py` and `publish.py` read, with placeholders, plus the backend settings (`LONGCAT_DIT`, `LONGCAT_HOME`). |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia/.gitignore) | Keeps `.env`, `dist/` and `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia/README.md) | The full request format, every option and every number we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a Python 3.10 virtual environment and install the backend's dependencies (the SDK is the `inferencekey` line; see [Custom backends](/en/guides/custom-backends/) for how to install it today):
+
+   ```bash
+   python3.10 -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start clones the authors' code and downloads about 63 GB of weights to `~/.cache/longcat-avatar` (`LONGCAT_HOME` moves it; `LONGCAT_DIT=int8` takes the INT8 DiT instead of the bf16 one):
+
+   ```bash
+   python -m inferencekey.backend.serve --port 8099 --backend backend:LongCatAvatarBackend
+   ```
+
+3. Wait until it is ready, then ask for one clip. A clip takes minutes, so one call waits at most 270 s and answers `{"status": "running", "clip_id": ...}` until it is done; then the MP4 comes in 2 MB parts with a SHA-256 to check:
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # 200 once setup() has finished
+   ```
+
+   ```python
+   import base64, hashlib, requests
+
+   def call(body):
+       r = requests.post("http://127.0.0.1:8099/process", json={"id": "clip-1", "input": body}, timeout=330)
+       r.raise_for_status()
+       return r.json()["output"]
+
+   b64 = lambda p: base64.b64encode(open(p, "rb").read()).decode()
+   answer = call({"image_b64": b64("presenter.jpg"),   # the person
+                  "audio_b64": b64("speech.wav"),      # the speech
+                  "prompt": "An older fisherman talks to the camera, with small nods and natural hand gestures.",
+                  "num_segments": 3, "resolution": "480p"})
+   while answer["status"] == "running":
+       answer = call({"clip_id": answer["clip_id"]})
+   assert answer["status"] == "done", answer.get("error")
+   parts = [answer["mp4_b64"]] + [call({"clip_id": answer["clip_id"], "part": n})["mp4_b64"]
+                                  for n in range(1, answer["parts"])]
+   mp4 = b"".join(base64.b64decode(p) for p in parts)
+   assert hashlib.sha256(mp4).hexdigest() == answer["mp4_sha256"]
+   open("talking.mp4", "wb").write(mp4)
+   ```
+
+4. `talking.mp4` is the video (H.264 plus your speech as AAC). The last answer also carries `data[0].b64_json` (the middle frame as a JPEG), `width`, `height`, `frames`, `seconds_of_video`, `load_s` (models), `seconds_per_segment`, `peak_reserved_mib` (PyTorch) and `card_peak_mib` (`nvidia-smi`). A new clip while one is running answers 400 "busy".
+
+</Steps>
+
+<Aside type="caution">
+We did not run this self-hosted path ourselves. The authors ship no tiny or random checkpoint to run it on a CPU, the backend refuses to start without CUDA, and the GPU we tested on was gone before we served `backend.py` by hand. What ran on 2026-12-05 is the backend behind an InferenceKey worker on a real A100-SXM4-80GB, which starts it with the same `python -m inferencekey.backend.serve` runtime: every number below comes from there. That run used an earlier copy of `backend.py`, without `accelerate`, without the speech padding and without `LONGCAT_DIT`; those changes were not run on a GPU (the padding was checked on a CPU against the authors' own save function). The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered GPU worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`), a data-plane key (`ik_live_`), your project slug and the id of a worker with an 80 GB card. See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Publish the backend once (or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and make one clip. `main.py` runs `ensure()`, waits until the worker is ready (the first start downloads about 63 GB), sends `presenter.jpg` and `speech.wav` for 3 segments at 480p, polls the clip, saves it to `outputs/` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py
+   python main.py --image me.jpg --audio me.wav --segments 1    # your own, 3.7 s
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug:
+
+```python
+import os
+
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("IK_WORKLOAD_SLUG", "longcat-avatar")
+BACKEND_SLUG = os.environ.get("IK_BACKEND_SLUG", "longcat-avatar-1-6")  # the slug publish.py registered
+
+mgmt = ManagementClient.from_env()
+# Reaches the backend: env vars for its process, how long the worker waits
+# for setup() (venv + about 63 GB of weights) and how long one request may take.
+keys = ("HF_TOKEN", "LONGCAT_HOME", "LONGCAT_DIT")
+backend_env = {k: os.environ[k] for k in keys if os.environ.get(k)}
+config = {"ready_timeout_secs": 3600, "request_timeout_secs": 330, "env": backend_env}
+spec = WorkloadSpec(
+    name="LongCat-Video-Avatar 1.6",
+    slug=SLUG,
+    model="meituan-longcat/LongCat-Video-Avatar-1.6",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    # Must match the backend package; clips are served on the images route.
+    task_type="text2image",
+    worker_id=os.environ["IK_WORKER_ID"],
+    config=config,
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+)
+```
+
+```python
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A clip is a JSON request (`image_b64`, `audio_b64`, `prompt`, `num_segments`, `resolution`) to `POST {base}/endpoint/{project}/longcat-avatar/v1/images/generations` with the `ik_live_` key, polled with `{"clip_id": ...}` and fetched part by part with `{"clip_id": ..., "part": n}`. Request bodies are limited to 2 MB, and base64 adds a third: keep the photo a JPEG and the speech short (or an MP3). The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/longcat-video-avatar-1-6-talking-video-custom-backend-private-nvidia/README.md#the-request) has the full format.
+
+## What we measured
+
+On an InferenceKey worker with a real A100-SXM4-80GB, 2026-12-05, bf16 DiT with the DMD and OPSD LoRAs, one synthetic portrait and 8.9 s of synthetic speech, 3 segments at 480p (544 x 736, 25 fps):
+
+| Step | Time or memory |
+| --- | --- |
+| venv (uv, Python 3.10, torch 2.6.0+cu124, flash-attn wheel) | about 40 s |
+| `setup()`: code + about 63 GB of weights | 223.2 s |
+| `ensure()` to ready (fresh worker) | **263 s** |
+| Models loaded inside the request (bf16, without `accelerate`) | about 6.7 min |
+| One denoising step at 544 x 736 x 93 frames | 13.8 s (8 steps per segment) |
+| Segment 1 (93 frames, 3.7 s of video) | about 2.6 min |
+| Each continuation segment (+80 frames, +3.2 s) | about 1.9 to 2.0 min |
+| Whole 3-segment request | about 13 min (6.7 for the models, 6.5 for the video) |
+| Peak on the card | **63,064 MiB** |
+| INT8 DiT, 44.5 GiB cap (emulated 48 GB card) | not finished: still loading after 8 min 49 s (18,487 MiB on the card) |
+
+- The face stayed the same across the three segments, the lips followed the speech, and there were small nods and a hand gesture in each segment.
+- The request failed at the very last step: the authors' save function raised `BrokenPipeError` because our 8.9 s speech was shorter than the 10.1 s video. The MP4 was on disk anyway, cut at 8.9 s (222 of 253 frames). The committed `backend.py` pads the speech; that fix was checked on a CPU only.
+- It is slow and rendered, not live: the A100 made about 1.6 s of video per minute of generation, plus minutes of model loading per request (one subprocess per request).
+- Whether the INT8 DiT fits a 48 GB card is still open: the authors' INT8 loader builds the full model in fp32 on the CPU before swapping in the INT8 layers.
+
+## Troubleshooting
+
+- **`BrokenPipeError: [Errno 32] Broken pipe` at the end of a clip.** The authors' script muxes the original speech with ffmpeg `-shortest`, which stops at the end of the audio when it is shorter than the video. Use the current `backend.py`, which pads the speech with silence to the video length (`_pad_audio`), or send speech at least as long as the clip.
+- **Minutes of loading before any progress, and `Defaulting to low_cpu_mem_usage=False` in the log.** `accelerate` is missing, so transformers and diffusers build every model in fp32 on the CPU first (6.7 minutes in our first request). `requirements.txt` pins `accelerate==1.6.0`; the load time with it was not measured end to end.
+- **`ModuleNotFoundError: No module named 'setuptools'` from triton.** A uv venv does not ship setuptools and triton 3.2 imports it. It is in `requirements.txt`.
+- **`libsndfile1==0.0.1` or `tritonserverclient==0.0.6` not found by pip.** They come from the authors' `requirements_avatar.txt` and are not on PyPI. The example leaves them out; they are not needed to run the model.
+- **Out of memory with the bf16 DiT.** The whole pipeline goes to the GPU (DiT, text encoder, Whisper, both LoRAs and the VAE). Use an 80 GB card; `--int8` is the path to smaller cards, but we could not finish it on 48 GB.
+- **400 "busy".** One clip per backend at a time. Poll the running one with its `clip_id` and send the next one after.
+
+## FAQ
+
+**How much GPU memory does LongCat-Video-Avatar 1.6 need?** With the bf16 DiT, 63,064 MiB peak on the card for 3 segments at 480p on a real A100 80GB, so plan on an 80 GB card. We did not measure 720p.
+
+**Does it run on a 48 GB card?** Not proven. The official INT8 DiT is 15.9 GB smaller, but under a 44.5 GiB cap (emulated 48 GB) our request was still loading after 8 min 49 s and we stopped it. No real 48 GB card was in stock that day.
+
+**Can I use LongCat-Video-Avatar 1.6 commercially?** The weights and code are MIT. The face and the voice you animate are your responsibility: only use ones you have the right to use.
+
+**How long does a talking video take?** On the A100, about 2 minutes per 3.2 s segment (13.8 s per denoising step, 8 steps), plus model loading in each request: our 10.1 s clip took about 13 minutes in all.
+
+## Read more
+
+<LinkCard title="Full write-up: LongCat-Video-Avatar 1.6 on one 80 GB card" href="https://inferencekey.com/research/longcat-avatar-talking-video-one-gpu" description="The test, the clip we made, the memory ladder and what went wrong." />
+<LinkCard title="Video: LongCat-Video-Avatar 1.6 deployed on one GPU" href="https://youtu.be/3sSbEUO3VEU" description="Our clip with its sound, the authors' examples and the numbers on screen." />
+<LinkCard title="LongCat-Video-Avatar 1.6 on Hugging Face" href="https://huggingface.co/meituan-longcat/LongCat-Video-Avatar-1.6" description="The authors' model card, weights and licence." />

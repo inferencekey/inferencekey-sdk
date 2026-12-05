@@ -24,6 +24,8 @@ OPSD distillation LoRAs (2.5 GB each), the scheduler, Whisper-large-v3 (fp16
 safetensors only) and the vocal separator. `LONGCAT_DIT=int8` takes the
 official INT8 DiT (15.9 GB) instead of the bf16 one.
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy LongCat-Video-Avatar 1.6](https://docs.inferencekey.com/en/deploy/longcat-video-avatar-1-6/).
+
 ## What we measured (2026-12-05, one A100-SXM4-80GB)
 
 | Step | Time |
