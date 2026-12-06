@@ -1,0 +1,215 @@
+---
+title: How to deploy Qwen4-35B-A3B
+description: "Deploy Qwen4-35B-A3B (4-bit GGUF, vision, MTP) with llama.cpp on one 24 GB NVIDIA GPU: self-hosted or on InferenceKey. Tested on RTX 4090 and RTX A6000."
+sidebar:
+  label: Qwen4-35B-A3B (vision MoE)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Qwen4-35B-A3B** by Alibaba's Qwen team (Apache-2.0) is a mixture-of-experts model with 35B parameters and 3B active per token, plus a 20B-value n-gram embedding table and a 2B MTP layer. It reads text, images and video, writes text and has a native context of 1,048,576 tokens. This guide serves Unsloth's 4-bit UD-IQ4_XS GGUF with llama.cpp on one NVIDIA GPU in two ways, both with the InferenceKey SDK example: **self-hosted**, running `llama-server` by hand, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-06 on a real RTX 4090 24 GB and on an RTX A6000 48 GB.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU with 24 GB. The smallest real card that passed was an RTX 4090 24 GB (peak 22,592 MiB of 24,564 at a 32K context); it also ran on an RTX A6000 48 GB. With the experts in system RAM it used 13,314 MiB and 8,814 MiB, measured on the RTX 4090: no real 16 GB or 12 GB card was tested. The official FP8 build (60 GB) needs an 80 GB card. |
+| **Disk** | 32.0 GB for the UD-IQ4_XS quant (20.5 GB of weights with the MTP head built in, plus the 11.5 GB n-gram table) and 0.9 GB for the vision projector. Keep them on a local SSD: the n-gram table is read from disk on demand. |
+| **System RAM** | About 32 GB free for the n-gram table (and for the experts, if you move them to RAM). |
+| **Runtime** | llama.cpp b13024 or newer (Qwen4 support is [PR #33626](https://github.com/ggml-org/llama.cpp/pull/33626), merged 2026-12-03), prebuilt `ubuntu-cuda-13.5-x64` build. It needs a CUDA 13 driver and the CUDA 13 runtime libraries; we ran it on driver 595 (CUDA 13.2) with the CUDA 13.0 libraries. |
+| **Licence** | Apache-2.0, weights not gated. The benchmark section of the model card is still "being finalized". |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/qwen4-35b-a3b-vision-mtp-llamacpp-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/qwen4-35b-a3b-vision-mtp-llamacpp-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/qwen4-35b-a3b-vision-mtp-llamacpp-private-nvidia/main.py) | Deploys the model on InferenceKey with `ensure()`, reads the invoice into JSON, files it with a tool call, optionally asks about a long document, saves `outputs/answers.json` and deletes the workload. |
+| [`invoice.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/qwen4-35b-a3b-vision-mtp-llamacpp-private-nvidia/invoice.jpg) | A fictional scanned supplier invoice (Halden Industrial Supply, EUR 1,592.97). |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/qwen4-35b-a3b-vision-mtp-llamacpp-private-nvidia/.env.example) | The variables `main.py` reads: tokens, project, worker id, context, quant, MTP depth, extra flags. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/qwen4-35b-a3b-vision-mtp-llamacpp-private-nvidia/requirements.txt) | Client side: the SDK build and `requests`. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/qwen4-35b-a3b-vision-mtp-llamacpp-private-nvidia/.gitignore) | Keeps `.env` and `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/qwen4-35b-a3b-vision-mtp-llamacpp-private-nvidia/README.md) | The command explained, every number we measured, the GPU ladder and troubleshooting. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/qwen4-35b-a3b-vision-mtp-llamacpp-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+This path runs the engine directly: llama.cpp's `llama-server` serves an OpenAI-compatible API on your own machine, with no account and no platform. The SDK comes in on Option 2.
+
+<Steps>
+
+1. Download `llama-b13024-bin-ubuntu-cuda-13.5-x64.tar.gz` from the [b13024 release](https://github.com/ggml-org/llama.cpp/releases/tag/b13024) and unpack it.
+
+2. Optional, on a slow link: download the quant and the vision projector first (one `--include` per pattern with `hf` 2.6):
+
+   ```bash
+   hf download unsloth/Qwen4-35B-A3B-GGUF --include "UD-IQ4_XS/*" --include "mmproj-*.gguf"
+   ```
+
+3. Start `llama-server` from the folder that holds it, with the example's command. `-hf` takes both files of the quant and the vision projector from the Hugging Face cache (or downloads them), `-ot per_layer_token_embd=CPU` keeps the n-gram table in system RAM, and `--spec-type draft-mtp` lets the model's own MTP head draft two tokens ahead:
+
+   ```bash
+   ./llama-server -hf unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS --alias qwen4-35b-a3b -ngl 999 -fa on -c 32768 \
+     -ot per_layer_token_embd=CPU --load-mode mmap --lazy-mode on --jinja \
+     --temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0 \
+     --spec-type draft-mtp --spec-draft-n-max 2 \
+     --host 127.0.0.1 --port 8080
+   ```
+
+   On a 12 to 16 GB card, add `-np 1 --cpu-moe --moe-cache-mib 8000 --cpu-moe-draft` (or `--moe-cache-mib 3500`): the experts move to system RAM and a GPU cache holds the busy ones.
+
+4. Wait until `curl -s http://127.0.0.1:8080/health` answers, then send the example's invoice with the OpenAI client and the authors' thinking-mode sampling:
+
+   ```python
+   import base64
+   from openai import OpenAI
+
+   client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="unused")
+   image = base64.b64encode(open("invoice.jpg", "rb").read()).decode()
+   r = client.chat.completions.create(
+       model="qwen4-35b-a3b",
+       messages=[{"role": "user", "content": [
+           {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}},
+           {"type": "text", "text": "This is a scanned supplier invoice. Extract it as JSON and check its arithmetic."}]}],
+       max_tokens=8192, temperature=1.0, top_p=0.95, extra_body={"top_k": 20, "min_p": 0.0},
+   )
+   print(r.choices[0].message.content)
+   ```
+
+5. The answer is in `content`; the thinking before it comes back separately in the message's reasoning field. With `tools=[...]` the model answers with OpenAI `tool_calls` (that needs `--jinja`).
+
+</Steps>
+
+<Aside type="note">
+The same `llama-server` command, with llama.cpp b13024 and the same UD-IQ4_XS files, ran verbatim (plus `--port`) through the InferenceKey worker on 2026-12-06, on an RTX A6000 and on a real RTX 4090. On the same day we also ran `llama-server` by hand on both GPU hosts for the memory ladder (same binary and files, `-c 32768 -np 1`) and sent it the invoice and the tool call over plain HTTP: the answers were right. We did not run the OpenAI client snippet above against a bare server.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same command runs on your registered NVIDIA worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code. The worker installs the prebuilt llama.cpp release itself.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`, scopes `workload:read` and `workload:write`), a data-plane key (`ik_live_`), your project slug and your worker id. See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   cp .env.example .env
+   pip install -r requirements.txt
+   ```
+
+2. Deploy and call it. `main.py` runs `ensure()`, waits until `llama-server` serves, runs the calls, saves `outputs/answers.json` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` for the built-in `llamacpp` backend. The `INFERENCEKEY_LLAMACPP_*` pins at the front of the command make the worker install the prebuilt b13024 CUDA build instead of compiling llama.cpp:
+
+```python
+import os
+
+from inferencekey import (
+    Backend,
+    DataClient,
+    ExecutionPolicy,
+    InferenceKeyError,
+    ManagementClient,
+    WorkloadSpec,
+)
+
+REPO = "unsloth/Qwen4-35B-A3B-GGUF"
+QUANT = os.environ.get("QWEN4_QUANT", "UD-IQ4_XS")
+CONTEXT = int(os.environ.get("QWEN4_CONTEXT", "32768"))
+LLAMACPP_TAG = os.environ.get("QWEN4_LLAMACPP_TAG", "b13024")
+LLAMACPP_ASSET = os.environ.get("QWEN4_LLAMACPP_ASSET", "ubuntu-cuda-13.5-x64")
+MTP_DRAFT = os.environ.get("QWEN4_MTP_DRAFT", "2")  # 0 turns MTP off
+
+PINS = f"INFERENCEKEY_LLAMACPP_TAG={LLAMACPP_TAG} "
+if LLAMACPP_ASSET:
+    PINS += f"INFERENCEKEY_LLAMACPP_ASSET={LLAMACPP_ASSET} "
+COMMAND = (
+    PINS
+    + f"llama-server -hf {REPO}:{QUANT} --alias qwen4-35b-a3b -ngl 999 -fa on -c {CONTEXT} "
+    "-ot per_layer_token_embd=CPU --load-mode mmap --lazy-mode on --jinja "
+    "--temp 1.0 --top-p 0.95 --top-k 20 --min-p 0.0"
+)
+if MTP_DRAFT != "0":
+    COMMAND += f" --spec-type draft-mtp --spec-draft-n-max {MTP_DRAFT}"
+if os.environ.get("QWEN4_EXTRA_ARGS"):
+    COMMAND += " " + os.environ["QWEN4_EXTRA_ARGS"]
+
+SLUG = "qwen4-35b-a3b"
+
+mgmt = ManagementClient.from_env()
+spec = WorkloadSpec(
+    name=f"Qwen4-35B-A3B ({QUANT}, llama.cpp)",
+    slug=SLUG,
+    model=REPO,
+    backend=Backend.LLAMACPP,
+    command=COMMAND,
+    task_type="text2text",
+    # Pin to your NVIDIA worker (48 GB measured; 24 GB works, see README). Never hard-code the id.
+    worker_id=os.environ["IK_WORKER_ID"],
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is an OpenAI chat request to `POST {base}/endpoint/{project}/qwen4-35b-a3b/v1/chat/completions` with the `ik_live_` key (images as `image_url` parts, tools as OpenAI `tools`), or `DataClient.from_env().endpoint("qwen4-35b-a3b").generate_text(...)` from the SDK. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/qwen4-35b-a3b-vision-mtp-llamacpp-private-nvidia/README.md#1-run-it) has the command explained and the download notes.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-06, UD-IQ4_XS with MTP, one request at a time, through the endpoint unless the row says otherwise, with the authors' thinking-mode sampling (temperature 1.0, top_p 0.95, top_k 20) and the weights already on the worker's disk:
+
+| What | RTX 4090 24 GB (real) | RTX A6000 48 GB (real) |
+| --- | --- | --- |
+| `ensure()` to ready (install + load) | 18.4 s | 17.7 s (14.9 s on a restart) |
+| GPU memory peak, 32K context | 22,592 MiB of 24,564 | 22,428 MiB (26,166 MiB at a 139,264 context) |
+| Invoice to JSON (2,155 prompt tokens) | 5.4 s, 234.9 tok/s | 7.2 to 10.1 s, 166.5 to 167.4 tok/s |
+| Tool call `create_payable` | 1.7 to 2.8 s | 2.9 to 5.2 s |
+| 32K-token contract, first token (not cached) | 5.54 s, then 233.0 tok/s | 12.92 s |
+| 128K-token contract, first token | not tried | 52.84 s, then 123.5 tok/s |
+| Experts in RAM, 8,000 MiB cache (direct `llama-server`) | 13,314 MiB, 117.9 tok/s | 13,174 MiB, 37.0 tok/s |
+| Experts in RAM, 3,500 MiB cache (direct `llama-server`) | 8,814 MiB, 64.1 tok/s | 8,674 MiB, 32.3 tok/s |
+
+- Quality: the invoice fields and arithmetic were right in 15 of 15 runs, the `create_payable` call (tool, vendor, dates, net, VAT, total) in 14 of 14, and three planted clauses at 4K, 32K and 128K tokens. The answers stayed right on every rung of the memory ladder.
+- MTP on the A6000 (direct `llama-server`, 1 slot): invoice 156.4 tok/s with it against 107.6 without (1.45x), plain prose 124.7 against 109.4 (1.14x). Draft acceptance 0.67 to 0.80.
+- With the experts in system RAM, speed depends on the host: the same setting ran 3x faster on the RTX 4090 host (Ryzen 9 7950X) than on the A6000 host. The 13 GB and 9 GB rows are memory used on a 24 GB card, not a real 16 GB or 12 GB card; a real RTX A4000 16 GB never came up.
+- What went wrong: through the endpoint the optional `po_number` argument was left out in 8 of 8 tool calls (filled in 6 of 6 calling `llama-server` directly), and `reasoning_effort` did not reduce the thinking. Both are still open.
+
+## Troubleshooting
+
+- **`unknown model architecture: 'qwen4_moe'`.** llama.cpp is older than PR #33626. Use b13024 or newer (`QWEN4_LLAMACPP_TAG=b13024` in the example).
+- **`llama-server` runs on the CPU.** The CUDA 13 runtime libraries (`libcudart.so.13`, `libcublas.so.13`) are missing. Use an image with CUDA 13 libraries, or on InferenceKey set `QWEN4_LLAMACPP_ASSET=` (empty) to build llama.cpp from source.
+- **The workload is never ready on the first start.** The 32 GB download takes longer than the worker's 600 s default wait for `llama-server`. Download first with `hf download`, or raise `INFERENCEKEY_LLAMACPP_READY_TIMEOUT_SECS` on the worker.
+- **`Ignoring --include since filenames have been explicitly set`, then `File not found ... mmproj-%2A.gguf`.** `hf` 2.6 read the second pattern as a file name. Give one `--include` per pattern.
+- **Out of memory on a 24 GB card.** A larger context or other processes on the GPU. Stay at `-c 32768`, or add `-np 1`.
+- **Experts-in-RAM settings are slow.** Speed follows the host CPU and RAM (37 tok/s on one host, 118 on another with the same flags). Keep the model on a local SSD and use a fast host.
+- **The thinking does not turn off.** `reasoning_effort` and `chat_template_kwargs` had no effect through the InferenceKey endpoint in our test; leave `max_tokens` room for the thinking.
+
+## FAQ
+
+**How much GPU memory does Qwen4-35B-A3B need?** With the UD-IQ4_XS GGUF, the n-gram table in system RAM and a 32K context, the peak was 22,592 MiB on an RTX 4090, so a 24 GB card is enough. A 139,264-token context used 26,166 MiB on a 48 GB card.
+
+**Does Qwen4-35B-A3B run on a 16 GB or 12 GB card?** We only measured it on a 24 GB card: with the experts in system RAM it used 13,314 MiB (117.9 tok/s) and 8,814 MiB (64.1 tok/s), with right answers. We did not run it on a real 16 GB or 12 GB card.
+
+**Can I use Qwen4-35B-A3B commercially?** The model is released under Apache-2.0 and the weights are not gated.
+
+**Does it work with the OpenAI API?** Yes. `llama-server` serves `/v1/chat/completions` with images as `image_url` parts, and with `--jinja` tool calls come back as OpenAI `tool_calls`.
+
+## Read more
+
+<LinkCard title="Full write-up: Qwen4-35B-A3B on one card" href="https://inferencekey.com/research/qwen4-35b-a3b-on-one-card" description="The invoice desk test, the speeds, the GPU ladder and what went wrong." />
+<LinkCard title="Video: can one card run your invoice desk?" href="https://youtu.be/EEDnf51Nc1k" description="The deploy, the invoice, the tool call, the long contract and the GPU ladder, with the numbers on screen." />
+<LinkCard title="The example on GitHub" href="https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/qwen4-35b-a3b-vision-mtp-llamacpp-private-nvidia" description="main.py, the invoice and every number we measured." />
+<LinkCard title="Qwen4-35B-A3B on Hugging Face" href="https://huggingface.co/Qwen/Qwen4-35B-A3B" description="The authors' model card, weights and licence." />
+<LinkCard title="Unsloth's Qwen4-35B-A3B GGUF" href="https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF" description="The UD-IQ4_XS quant and the vision projector used here." />

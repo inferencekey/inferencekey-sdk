@@ -58,6 +58,8 @@ first (`hf download unsloth/Qwen4-35B-A3B-GGUF --include "UD-IQ4_XS/*" --include
 one `--include` per pattern with `hf` 2.6) or raise
 `INFERENCEKEY_LLAMACPP_READY_TIMEOUT_SECS` on the worker.
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy Qwen4-35B-A3B](https://docs.inferencekey.com/en/deploy/qwen4-35b-a3b/).
+
 ## 2. What we measured (2026-12-06)
 
 One request at a time, through the InferenceKey endpoint unless noted, with
