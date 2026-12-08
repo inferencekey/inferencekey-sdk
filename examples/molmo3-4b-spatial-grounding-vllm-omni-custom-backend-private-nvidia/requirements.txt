@@ -1,0 +1,13 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker with uv into the
+# backend's own venv). The client side (main.py) only needs the local SDK build,
+# `requests` and `pillow`, see README.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# Weights download (about 20 GB, fp32); hf_xet makes it parallel.
+huggingface_hub[hf_xet]
+
+# The backend itself is a thin client of the authors' local vLLM-Omni server
+# (standard library only). vLLM 0.26.0, vLLM-Omni 0.26.0 and the molmo3-vllm
+# plugin go into a SEPARATE venv that setup() builds at a pinned commit.
