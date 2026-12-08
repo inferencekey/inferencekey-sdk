@@ -28,6 +28,8 @@ answer as JSON plus a PNG with the result drawn on the photo:
 4. the surface normal at the same pixels,
 5. a segmentation mask of the closest `<object>` (COCO RLE, decoded in pure Python).
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy Molmo3-4B](https://docs.inferencekey.com/en/deploy/molmo3-4b/).
+
 ## What we measured (2026-12-08, one RTX 3090 24 GB)
 
 | Step | Time |

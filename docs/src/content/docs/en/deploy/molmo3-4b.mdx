@@ -1,0 +1,202 @@
+---
+title: How to deploy Molmo3-4B
+description: "Deploy Molmo3-4B (points, depth, normals, masks, 3D boxes) on vLLM-Omni on one NVIDIA GPU: self-hosted or on InferenceKey. Tested on RTX 3090 and RTX 2000 Ada."
+sidebar:
+  label: Molmo3-4B (spatial grounding)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Molmo3-4B** by Ai2, the Allen Institute for AI (Apache-2.0, December 2026), is a vision-language model with dedicated pointing and segmentation heads. Ask about a photo in plain English and it answers with text plus grounded elements: pixel points and counts, metric depth at a point, surface normals, 3D boxes in meters with the predicted camera, and segmentation masks. This guide runs it with the authors' own vLLM plugin on vLLM-Omni, on one NVIDIA GPU, in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-08 on a real RTX 3090 24 GB and on a real 70 W RTX 2000 Ada 16 GB.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU with 16 GB or more. With the authors' flags (12,800-token context, up to 5 images and 1 video per prompt) it peaked at 18,438 MiB on a real RTX 3090 24 GB. A real RTX 2000 Ada 16 GB passed with an 8,192-token context and no video slot (13,136 MiB peak, 2.4x slower). The authors' 12,800-token profile does not start under a 16 GB cap. A 12 GB cap (emulated on the 3090, not a real card) passed only with a 4,096-token context and one image, at 12,260 MiB; a 10 GB cap did not start. |
+| **Disk** | About 30 GB of free local disk: 19.5 GB of weights (4 fp32 safetensors, served as bf16) and about 8.7 GB for the vLLM-Omni venv. |
+| **Runtime** | A CUDA 13 driver (we ran 580.196.11 and 595.112.07). Python 3.10 to 3.13. The backend builds its own venv with the authors' [molmo3-vllm](https://github.com/allenai/molmo3-vllm) plugin at commit `d4e84742`, which pulls vLLM 0.26.0, vLLM-Omni 0.26.0, torch 2.11.0+cu130 and transformers 5.24.1. |
+| **Inputs** | An image (data URL) and a question in English. Optional input points, to ask for the depth or the normal at pixels you choose. |
+| **Licence** | Apache-2.0. The model card says it is intended for research and educational use under Ai2's Responsible Use Guidelines, and that it was trained on third-party datasets subject to academic and non-commercial research use only. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/molmo3-4b-spatial-grounding-vllm-omni-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/molmo3-4b-spatial-grounding-vllm-omni-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/molmo3-4b-spatial-grounding-vllm-omni-custom-backend-private-nvidia/backend.py) | The custom backend: builds the plugin's venv and downloads the weights in parallel, starts `vllm-omni serve ... --omni` with the authors' flags on a loopback port and forwards each chat request to it. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/molmo3-4b-spatial-grounding-vllm-omni-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, `huggingface_hub[hf_xet]`). vLLM-Omni goes into the separate venv that `setup()` builds. |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/molmo3-4b-spatial-grounding-vllm-omni-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, asks five things about one photo (points, 3D box, depth, normals, mask) and saves each answer as JSON plus a PNG with the result drawn on the photo. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/molmo3-4b-spatial-grounding-vllm-omni-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as the custom backend `molmo3-vllm`. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/molmo3-4b-spatial-grounding-vllm-omni-custom-backend-private-nvidia/.env.example) | The variables `main.py` and `publish.py` read, with placeholders, and the settings for a 16 GB card. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/molmo3-4b-spatial-grounding-vllm-omni-custom-backend-private-nvidia/.gitignore) | Keeps `.env`, `dist/` and `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/molmo3-4b-spatial-grounding-vllm-omni-custom-backend-private-nvidia/README.md) | The full request format, the smaller-card ladder and every number we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/molmo3-4b-spatial-grounding-vllm-omni-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment and install the backend's dependencies (the SDK is the `inferencekey` line; see [Custom backends](/en/guides/custom-backends/) for how to install it today):
+
+   ```bash
+   python3 -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start builds the vLLM-Omni venv and downloads the 19.5 GB of weights into `~/.cache/molmo3-backend` (`MOLMO3_CACHE_DIR` moves it), then starts the authors' server. For a 16 GB card, export the three settings from `.env.example` first (`MOLMO3_MAX_MODEL_LEN=8192`, `MOLMO3_MAX_NUM_BATCHED_TOKENS=8192`, `MOLMO3_LIMIT_MM_PER_PROMPT={"image": 5, "video": 0}`):
+
+   ```bash
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:Molmo3Backend
+   ```
+
+3. Wait until it is ready, then send one photo and one question. The job's `input` is an OpenAI chat body:
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # 200 once setup() has finished
+
+   python - <<'EOF' > request.json
+   import base64, json
+   b64 = base64.b64encode(open("coffee.png", "rb").read()).decode()
+   print(json.dumps({"id": "spoon-1", "input": {
+       "messages": [{"role": "user", "content": [
+           {"type": "image_url", "image_url": {"url": "data:image/png;base64," + b64}},
+           {"type": "text", "text": "Point to the spoon."}]}],
+       "max_tokens": 512, "temperature": 0}}))
+   EOF
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" --data-binary @request.json > reply.json
+   ```
+
+4. `reply.json` holds Molmo3's document in `output`: `text` with tags such as `<points id="1">spoon</points>`, and `multi_modal`, the list of grounded elements (`points`, `points_3d` with `depth` in meters, `points_normal`, `bounding_boxes_3d`, `camera_intrinsics`, `segmentation` as COCO RLE), each with a `confidence`. The backend adds `usage`, `finish_reason` and `timings`. To ask for the depth or the normal at your own pixels, add a text part holding `{"multi_modal": [{"type": "points", "coordinates": [{"x": 300, "y": 200}]}]}`.
+
+</Steps>
+
+Without the SDK at all, the same server is the authors' command, which is what `backend.py` starts:
+
+```bash
+python3 -m venv molmo3 && molmo3/bin/pip install uv
+molmo3/bin/uv pip install --python molmo3/bin/python \
+  "molmo3-vllm @ https://github.com/allenai/molmo3-vllm/archive/d4e847429532c5aecc72bb7525be549be74599cc.tar.gz"
+VLLM_USE_FLASHINFER_SAMPLER=0 molmo3/bin/vllm-omni serve allenai/Molmo3-4B --omni \
+  --max-model-len 12800 --max-num-batched-tokens 12800 \
+  --limit-mm-per-prompt '{"image": 5, "video": 1}'
+```
+
+<Aside type="caution">
+We did not run the model through this self-hosted runtime by hand on a GPU: the GPUs we tested on were gone before we did. What ran on 2026-12-08: this exact `backend.py` (0.1.2) behind an InferenceKey worker on a real RTX 3090, which starts it with the same `python -m inferencekey.backend.serve` runtime, and the authors' `vllm-omni serve` command with the same venv and weights by hand on the RTX 3090 and the RTX 2000 Ada for the smaller-card tests. Every number below comes from there. The same day we served this `backend.py` with `python -m inferencekey.backend.serve` on a CPU, with the weights download skipped and a stand-in for the vLLM-Omni server that answers with a document recorded on the GPU: `/healthz` answered 200, the backend started the server with the authors' flags, and the `/process` call above came back with the document. That checks the wiring, not the model. The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered GPU worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`, scopes `workload:read`, `workload:write` and `assignment:write`), a data-plane key (`ik_live_`), your project slug and your worker id. See [Tokens](/en/quickstart/tokens/). On a 16 GB card, uncomment the three `MOLMO3_*` settings: `main.py` passes every `MOLMO3_*` variable to the backend.
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Publish the backend once (it needs `INFERENCEKEY_TENANT_ID` and `INFERENCEKEY_USER_TOKEN`; or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, asks its five questions and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it). With no arguments it uses the model card's coffee photo and the object "cup":
+
+   ```bash
+   python main.py
+   python main.py warehouse.jpg "wooden pallet"
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("MOLMO3_WORKLOAD_SLUG", "molmo3-4b")
+BACKEND_SLUG = os.environ.get("MOLMO3_BACKEND_SLUG", "molmo3-vllm")
+
+mgmt = ManagementClient.from_env()
+spec = WorkloadSpec(
+    slug=SLUG,
+    name="Molmo3-4B spatial grounding",
+    model="allenai/Molmo3-4B",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    task_type="text2text",
+    worker_id=os.environ["IK_WORKER_ID"],
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+    # The first start builds the vLLM-Omni venv and downloads 20 GB: give setup() time.
+    # MOLMO3_* variables (see README) pass through to the backend, e.g. a smaller memory share.
+    config={"ready_timeout_secs": 3600, "request_timeout_secs": 600,
+            "env": {k: v for k, v in os.environ.items() if k.startswith("MOLMO3_") and k not in (
+                "MOLMO3_WORKLOAD_SLUG", "MOLMO3_BACKEND_SLUG")}},
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is an OpenAI chat request to `POST {base}/endpoint/{project}/molmo3-4b/v1/chat/completions` with the `ik_live_` key, `model: "default"`, the image as a data URL and `vllm_xargs: {"grounding": "json_objects"}` (the backend sets it by default). `choices[0].message.content` is Molmo3's document as a JSON string. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/molmo3-4b-spatial-grounding-vllm-omni-custom-backend-private-nvidia/README.md#the-request) has the full format, input points included.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-08, bf16, temperature 0, one request at a time. The RTX 3090 rows go through the InferenceKey endpoint; the smaller-card rows ran the authors' serve command directly on the GPU host with the same 11 requests.
+
+| Card and configuration | Ready | Per answer | Peak on the card |
+| --- | --- | --- | --- |
+| RTX 3090 24 GB, authors' flags (12,800 tokens, image 5, video 1) | 52.3 s after `ensure()` (venv and weights cached); 3.2 s on a live workload | 1.2 to 5.4 s | 18,438 MiB at load, 16,038 MiB serving |
+| RTX 3090 24 GB, image 5, video 0 | | identical outputs | 18,738 MiB |
+| **RTX 2000 Ada 16 GB (real card)**, 8,192 tokens, image 5, video 0 | server ready in 136 s | 11 requests in 42.0 s against 17.4 s on the 3090 (2.4x) | **13,136 MiB** |
+| 16 GB cap on the 3090, 12,800 tokens | did not start: "No available memory for the cache blocks" | | |
+| 12 GB cap on the 3090, 4,096 tokens, 1 image (emulated, not a real card) | | same outputs within drift | 12,260 MiB |
+| 10 GB cap on the 3090, 4,096 tokens, 1 image | did not start (KV cache) | | |
+
+- On a fresh worker the venv took 544 s on a slow PyPI mirror and 93 s on another host, the weights 20 to 23 s, and the server 51 to 81 s to become healthy ("Model loading took 9.16 GiB").
+- Against the model card's coffee photo: the spoon point was identical (366.8, 281.5); depths at the card's three points came out 0.83 / 0.40 / 0.57 m against the card's 1.05 / 0.44 / 0.68 m.
+- On warehouse photos, points, masks (confidence 0.998 on the front pallet) and depths worked, and a person who was not in the photo got confidence 0.0078. **3D box sizes were wrong for all four pallet prompts we tried**: the front pallet came back 0.61 x 0.38 x 2.10 m at 5.04 m, while a point on the same pallet said 2.37 m (a EUR pallet is 1.20 x 0.80 x 0.144 m). The coffee cup's box was 0.45 x 0.32 x 0.50 m.
+- "Point to the pallets." returned nothing: it hit the 2,048-token cap after 36.9 s. "Point to each wooden pallet on the floor." on the same photo gave 40 points in 5.4 s.
+
+## Troubleshooting
+
+- **The engine dies right after "Starting to load model" with "CUDA compiler and CUDA toolkit headers are incompatible".** vLLM's FlashInfer sampler JIT-compiles on first use and the nvcc wheel in the venv does not match the headers. The backend sets `VLLM_USE_FLASHINFER_SAMPLER=0` (vLLM's PyTorch sampler, no compiler needed); do the same self-hosted.
+- **`vllm serve ... --omni` serves plain vLLM, without the pointing and segmentation heads.** In vLLM-Omni 0.26 only the `vllm-omni` console script handles `--omni`. The worker's built-in `vllm-omni` backend launches `vllm serve`, which is why this example uses a custom backend.
+- **HTTP 400 "Use model 'default'".** Workload endpoints take `model: "default"`; the backend maps it to the served name.
+- **HTTP 404 from the backend on the chat route.** An older backend that implemented the chat API: the `inferencekey` package from PyPI in the backend's venv has no chat route for custom backends. Version 0.1.2 implements `process()`; publish that one.
+- **An empty answer after 30 s or more** (`finish_reason: length`, no `multi_modal`). A pointing or 3D prompt in the plural ran away to the token cap. `main.py`'s first question is "Point to the `<object>`s.", so with "pallet" it can do exactly this. Phrase it as "Point to each `<object>` ..." and keep `max_tokens` at 1,024 to 2,048 for pointing.
+- **"No available memory for the cache blocks" on a 16 GB card.** The 12,800-token profile with a video slot leaves no room for the KV cache. Set `MOLMO3_MAX_MODEL_LEN=8192`, `MOLMO3_MAX_NUM_BATCHED_TOKENS=8192` and `MOLMO3_LIMIT_MM_PER_PROMPT={"image": 5, "video": 0}`.
+- **The first `ensure()` takes minutes.** It builds the venv and downloads the weights before the server starts: about 3 to 11 minutes in our runs, most of it the venv. The spec gives it `ready_timeout_secs: 3600`.
+- **3D box sizes look off.** In our tests they were, for a cup and for pallets, and the box distance disagreed with the point depth. Points, depths, normals and masks were the reliable outputs.
+
+## FAQ
+
+**How much GPU memory does Molmo3-4B need?** With the authors' flags it peaked at 18,438 MiB on an RTX 3090 24 GB. With an 8,192-token context and no video slot it peaked at 13,136 MiB on a real RTX 2000 Ada 16 GB.
+
+**Does Molmo3-4B run on a 16 GB card?** Yes, on a real RTX 2000 Ada 16 GB, with the three `MOLMO3_*` settings above, and 2.4x slower than the RTX 3090. A 12 GB budget only passed as an emulated cap with a 4,096-token context and one image, too close to 12 GB to recommend.
+
+**Can I use Molmo3-4B commercially?** The weights are Apache-2.0. The model card also says the model is intended for research and educational use and was trained on third-party datasets subject to academic and non-commercial research use only, and asks you to review those sources for your use case.
+
+**Does it work with the OpenAI API?** Yes: the endpoint is OpenAI chat with `model: "default"` and the image as a data URL. The answer's `message.content` is a JSON string with the text and the grounded elements, so parse it with `json.loads`.
+
+## Read more
+
+<LinkCard title="Full write-up: Molmo 3 spatial grounding on one GPU" href="https://inferencekey.com/research/molmo-3-spatial-grounding-one-gpu" description="The test, the warehouse photos, the memory ladder and what went wrong." />
+<LinkCard title="Video: can one photo size up your pallets?" href="https://youtu.be/5u_I3Syl9Dw" description="Molmo3-4B deployed on one GPU: points, masks, depth and 3D boxes, with the numbers on screen." />
+<LinkCard title="Molmo3-4B on Hugging Face" href="https://huggingface.co/allenai/Molmo3-4B" description="The authors' model card, weights and licence." />
