@@ -1,0 +1,17 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker into the
+# backend's own venv). The client side (main.py) only needs the SDK and
+# `requests`, see README.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The authors' package, pinned to the commit we tested (2026-12-01). It pulls
+# transformers>=4.56 (DINOv3), opencv-python, numpy, Pillow, huggingface-hub.
+ben3 @ https://github.com/PramaLLC/BEN3/archive/852e1a702beec9ab1d2fed2f09c9e36899f14c4e.tar.gz
+torch==2.14.1
+transformers==4.57.6
+hf_xet
+
+# Static ffmpeg with libvpx-vp9, used for the transparent WebM when the
+# machine has no ffmpeg of its own.
+imageio-ffmpeg>=0.6
