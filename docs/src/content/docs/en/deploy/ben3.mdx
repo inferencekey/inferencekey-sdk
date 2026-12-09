@@ -1,0 +1,208 @@
+---
+title: How to deploy BEN3
+description: "Deploy BEN3 background removal (photos, transparent video) on one NVIDIA GPU with about 2 GB: self-hosted or on InferenceKey. Tested on RTX 4090 and RTX 3070."
+sidebar:
+  label: BEN3 (background removal)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**BEN3** by BackgroundErase / Prama LLC (MIT on the model card) is a background removal model: one photo in, a soft alpha mask and an RGBA cutout out. It is a DINOv3 ViT-B/16 encoder with a DPT head that proposes three candidate masks; a small classifier keeps one. The checkpoint is 465 MB. This guide runs the authors' own `ben3` package in a custom backend on one NVIDIA GPU, for photos and short videos (transparent WebM), in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-09 on a real RTX 4090 24 GB and on a real RTX 3070 8 GB.
+
+<Aside type="caution">
+The open release is half of the paper's model. The paper's full model also runs MHFNet, a fusion network that merges the three candidates; it is not released (it powers the authors' paid API). The scores on the authors' research page (DIS-TE1 to 4 weighted F-measure 0.905) are for that full model; the authors report 0.8915 for the open "generator" on the same test.
+</Aside>
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU with 8 GB or more as shipped. It ran on a real RTX 4090 24 GB and a real RTX 3070 8 GB with the same masks. One photo peaks at about 2 GB on the card (2,314 MiB on the 4090, 2,045 MiB on the 3070). On an 8 GB card keep video batches at 4 or less: batch 8 ran out of memory on the 3070. Under an emulated cap the photos still gave the same masks with 1.6 GiB for PyTorch; 1.2 GiB ran out of memory. |
+| **Driver** | NVIDIA driver 580 or newer (the backend installs CUDA 13.0 wheels). |
+| **Disk** | About 6 GB: the backend's venv plus 465 MB of weights. |
+| **Python** | The backend runs on CPython 3.10 to 3.12 (3.12 on the workers) with torch 2.14.1, **transformers 4.57.6** and the authors' `ben3` package pinned to commit `852e1a70`. The client scripts need Python 3.9 or newer. |
+| **ffmpeg** | Only for video: `ffmpeg` (the backend falls back to the `imageio-ffmpeg` binary) and `ffprobe` to keep the audio. |
+| **Licence** | MIT on the model card (the GitHub repository has no licence field). No prompt or box: the model decides what the subject is. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/ben3-background-removal-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/ben3-background-removal-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ben3-background-removal-custom-backend-private-nvidia/backend.py) | The custom backend: downloads the weights, runs the authors' `ben3` package on photos and videos and returns cutouts, masks, candidate masks or a transparent WebM. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ben3-background-removal-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, `ben3` at commit `852e1a70`, `torch==2.14.1`, `transformers==4.57.6`, ...). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ben3-background-removal-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, cuts out your photos and an optional video and saves the results in `outputs/`. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ben3-background-removal-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`sample-input.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ben3-background-removal-custom-backend-private-nvidia/sample-input.jpg) | A portrait we generated for this test (no real person), used when you pass no image. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ben3-background-removal-custom-backend-private-nvidia/.env.example) | The settings `main.py` and `publish.py` read, placeholders only. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ben3-background-removal-custom-backend-private-nvidia/README.md) | The full request format, every option and every number we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/ben3-background-removal-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment and install the backend's dependencies (the SDK is the `inferencekey` line; see [Custom backends](/en/guides/custom-backends/) for how to install it today):
+
+   ```bash
+   python -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start downloads the 465 MB checkpoint from Hugging Face and runs one warm-up image. `BEN3_DEVICE=cpu` runs it without a GPU, much slower:
+
+   ```bash
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:BEN3Backend
+   ```
+
+3. Wait until it is ready, then send one photo as base64. Ask for the cutout, the mask and the three candidate masks:
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # 200 once setup() has finished
+
+   python - <<'EOF' > request.json
+   import base64, json
+   print(json.dumps({"id": "photo-1", "input": {
+       "image": base64.b64encode(open("sample-input.jpg", "rb").read()).decode(),
+       "output": "cutout", "return_mask": True, "hypotheses": True}}))
+   EOF
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" --data-binary @request.json > reply.json
+   ```
+
+4. `reply.json` holds `output.data[]`, the OpenAI images shape: one item per result with `kind` (`cutout` RGBA PNG, `mask`, `hypothesis`), `output_format` and `b64_json`. Next to it come `seconds` (model time), `vram_peak_mib`, `torch_peak_mib`, the classifier's `scores` and the `chosen` candidate. For a video, send `video` (base64 MP4 or WebM) instead of `image`; the [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ben3-background-removal-custom-backend-private-nvidia/README.md#the-request) lists every field.
+
+</Steps>
+
+<Aside type="note">
+We checked this path on 2026-12-09 in two ways. During the deploy test, on the RTX 4090 that ran the GPU numbers below, this `backend.py` served with `python -m inferencekey.backend.serve` answered `/healthz` after 10 s and a `/process` call returned a composite in 0.183 s. After that GPU was gone, we ran the exact steps above on a CPU (`BEN3_DEVICE=cpu`, the real 465 MB checkpoint, FP32, Python 3.13 with a CPU build of torch 2.15): setup took 9.6 s, `/healthz` answered 200, and the call returned an RGBA cutout of `sample-input.jpg` (768 x 1024), its mask and the three candidate masks in 6.8 s of model time. The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered GPU worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`), a data-plane key (`ik_live_`), your project slug and your worker id. On an 8 GB card also set `BEN3_VIDEO_BATCH=4`. See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Publish the backend once (or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, cuts out every photo you pass (or `sample-input.jpg`), optionally turns a clip into a transparent WebM, and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py photo.jpg          # or no argument: sample-input.jpg
+   python main.py a.jpg b.jpg --video clip.mp4
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("BEN3_WORKLOAD_SLUG", "ben3")
+BACKEND_SLUG = os.environ.get("BEN3_BACKEND_SLUG", "ben3")
+
+mgmt = ManagementClient.from_env()
+# Reaches the backend as env vars, plus how long the worker waits for
+# setup() (venv with torch + 465 MB of weights + one warm-up image) and for one call.
+keys = ("BEN3_DEVICE", "BEN3_FP16", "BEN3_IMAGE_SIZE", "BEN3_COMPILE", "BEN3_VRAM_LIMIT_GIB", "BEN3_VIDEO_BATCH")
+backend_env = {k: os.environ[k] for k in keys if os.environ.get(k)}
+config = {"ready_timeout_secs": 1800, "request_timeout_secs": 600, "env": backend_env}
+spec = WorkloadSpec(
+    name="BEN3 background removal",
+    slug=SLUG,
+    model="PramaLLC/BEN3",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    # Must match the backend package; text2image puts it behind /v1/images/generations.
+    task_type="text2image",
+    worker_id=os.environ["IK_WORKER_ID"],
+    config=config,
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=1800)
+```
+
+A call is a JSON request with the photo as base64, sent to `POST {base}/endpoint/{project}/ben3/v1/images/generations` with the `ik_live_` key:
+
+```bash
+curl -s "$INFERENCEKEY_BASE_URL/endpoint/$INFERENCEKEY_PROJECT/ben3/v1/images/generations" \
+  -H "Authorization: Bearer $INFERENCEKEY_API_KEY" -H "Content-Type: application/json" \
+  -d "{\"image\": \"$(base64 -w0 photo.jpg)\", \"output\": \"composite\", \"background\": [255, 255, 255]}"
+```
+
+The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ben3-background-removal-custom-backend-private-nvidia/README.md#the-request) has the full format, for photos and for video.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-09, FP16, eager, one call at a time, warm calls. "GPU time" is the model call reported by the backend; real cards unless marked emulated.
+
+| | RTX 4090 24 GB | RTX 3070 8 GB |
+| --- | --- | --- |
+| Ready after `ensure()` on a fresh worker | 42.7 s (10.5 to 12.1 s with the venv cached) | 367.0 s (fresh venv on a slower host) |
+| One photo (1024 x 1024 inside the model) | 0.05 s of model time; 0.05 to 0.19 s per request on the GPU; 1.4 to 2.3 s round trip | 0.129 to 0.144 s on the GPU |
+| Peak GPU memory, one photo | 1,209 MiB in PyTorch, 2,314 MiB on the card | 2,045 MiB on the card |
+| Six photos in one request (masks) | 0.711 s, 5,998 MiB in PyTorch | not tried |
+| Video, 242 frames 768 x 512 (10 s, 24 fps), to transparent WebM | batch 1: 21.1 s (11.45 frames/s); batch 8: 23.3 s; batch 16: 26.1 s | batch 4: 33.98 s (7.12 frames/s, 7,459 MiB on the card); batch 1: 30.93 s (7.82 frames/s); batch 8: out of memory |
+| Same video to MP4, batch 8 | 14.4 s (16.84 frames/s) | not tried |
+
+| PyTorch memory cap (emulated on the RTX 4090) | Result | Time a photo |
+| --- | --- | --- |
+| 7.0 GiB, video batch 4 | same masks | 0.058 s |
+| 3.5 GiB, video batch 1 | same masks, video 18.7 s | 0.060 s |
+| 1.6 GiB, video batch 1 | same masks, video 17.05 s | 0.052 s |
+| 1.2, 0.8 and 0.5 GiB; 0.8 GiB at image size 768; 1.6 GiB in FP32 | out of memory | |
+
+- The RTX 3070 gave the same masks as the RTX 4090 (max mean absolute difference 0.00011, min IoU 0.9996). FP32 (0.105 s a photo on the 4090) and CPU (4.57 s a photo with 16 threads on the pod) gave the same masks too.
+- Against the authors' full model on their 8 published photos and 3 detail crops: IoU at 0.5 from 0.90 to 0.99, mean absolute difference 0.005 to 0.030. On their tent photo the open weights leave the door panel at alpha 0.7 to 0.8 where the full model makes it solid.
+- On our own generated photos, curly and wind-blown hair, a wire chair and bicycle spokes came out clean. Glass came out solid (the background seen through a perfume bottle stays in the cutout), and on a cushion on a bench with a blanket it kept all three as the subject.
+- The WebM encoder (VP9 with alpha), not the model, sets the video speed: batch size barely matters and MP4 output is faster. The WebM was about 1.6 MB with the audio kept.
+
+## Troubleshooting
+
+- **`Missing key(s) in state_dict: "encoder.model.layer.0.norm1.weight" ... Unexpected key(s) in state_dict: "encoder.layer.0.norm1.weight"`.** A plain `pip install` of the `ben3` package pulls transformers 5.x (5.27.0 in our test), which cannot load the checkpoint; 5.16.1 to 5.26.0 fail the same way and 5.0 to 5.12 fail at import. Install from `requirements.txt`, which pins transformers 4.57.6.
+- **`HTTP 413: Failed to buffer the request body: length limit exceeded` on InferenceKey.** `/v1/images/generations` accepts bodies up to 2 MiB, so keep the input file under about 1.5 MB: re-encode videos (our 10 s 768 x 512 clip was 0.96 MB at CRF 27; the original 2.16 MB clip was refused).
+- **The backend returns 400 for a video result.** The answer must stay under about 3.3 MB of base64. A 10 s 1080 x 1344 clip produced a 2.9 MB WebM and a 4.3 MB MP4, too big: send shorter or smaller clips, or use `max_frames`.
+- **`CUDA out of memory. Tried to allocate 2.00 GiB` on an 8 GB card with video.** The default video batch is 8, which did not fit the RTX 3070. Set `BEN3_VIDEO_BATCH=4` (or 1) in `.env`; it reaches the backend through the workload's `config.env`.
+- **The first deploy on a new worker takes minutes.** The worker builds the backend's venv (torch and CUDA wheels) and downloads the weights: 42.7 s on our RTX 4090 host, 367.0 s on the slower RTX 3070 host. Later starts reuse the venv.
+- **A second request waits.** The backend serves one request at a time per worker.
+
+## FAQ
+
+**How much GPU memory does BEN3 need?** About 2 GB on the card for one photo (2,314 MiB on the RTX 4090, 2,045 MiB on the RTX 3070), 1,209 MiB of it in PyTorch. Under an emulated 1.6 GiB PyTorch cap it still gave the same masks; 1.2 GiB ran out of memory. Video needs more: 7,459 MiB on the card with batch 4.
+
+**Does BEN3 run on an 8 GB card?** Yes: we ran it on a real RTX 3070 8 GB at 0.129 to 0.144 s a photo with the same masks as the RTX 4090. For video keep the batch at 4 or less.
+
+**Can I use BEN3 commercially?** The model card says MIT. The MHFNet fusion network of the paper's full model is not part of the open release; it is only behind the authors' paid API.
+
+**Does BEN3 remove backgrounds from video?** Yes: this backend returns a transparent VP9 WebM with the audio kept, or an MP4 on a solid colour. A 10 s 768 x 512 clip took 21.1 s on the RTX 4090 and 30.93 to 33.98 s on the RTX 3070.
+
+## Read more
+
+<LinkCard title="Full write-up: BEN3, the open half of a background remover" href="https://inferencekey.com/research/ben3-background-removal-open-half" description="The test, our photos and videos, the memory ladder, the open weights against the full model and what went wrong." />
+<LinkCard title="Video: can one small card cut out your catalogue?" href="https://youtu.be/bX6LOv6YUSw" description="BEN3 deployed on one GPU: photos, transparent video and the smallest card, with the numbers on screen." />
+<LinkCard title="BEN3 on Hugging Face" href="https://huggingface.co/PramaLLC/BEN3" description="The authors' model card, weights and licence." />

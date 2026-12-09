@@ -30,6 +30,9 @@ VP9 WebM, or MP4 on a solid colour).
   backend falls back to the `imageio-ffmpeg` binary) and `ffprobe` to keep the audio.
 - Backend: custom (`ben3`)   Policy: `fixed`
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy
+BEN3](https://docs.inferencekey.com/en/deploy/ben3/).
+
 ## What we measured (2026-12-09)
 FP16, eager, warm calls. "GPU time" is the model call reported by the backend;
 the round trip adds encoding and the transfer through the endpoint.
