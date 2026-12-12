@@ -1,0 +1,236 @@
+---
+title: How to deploy OmniEVIE-4B
+description: "Deploy OmniEVIE-4B search over PDF pages and video on one NVIDIA GPU (about 10 GB): self-hosted or on InferenceKey. Tested on RTX 4090 and RTX 2000 Ada."
+sidebar:
+  label: OmniEVIE-4B (multimodal search)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**OmniEVIE-4B** by Tencent IMA Product Center and Tencent Youtu Lab (Apache-2.0) is a 4.5B multimodal multi-vector retrieval model built on Qwen3.5-4B. It turns a document page, an image, a text or a whole video into at most 128 vectors of 64 int8 numbers (about 8 to 9.5 KB per record), and a question into one vector per token. A three-stage index scores the records on the CPU, and because each stored vector is a cluster of page patches or video frames, the best match also says **where** the answer is: a box on the page or a time span in the video. This guide runs the authors' own `omnievie` package in a custom backend on one NVIDIA GPU, with one endpoint to index documents and then ask, in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-10 on a real RTX 4090 24 GB and on a real RTX 2000 Ada 16 GB.
+
+<Aside type="caution">
+The index lives in the backend process. Restarting the workload, or publishing a new version of the backend (which redeploys every workload that uses it), empties it. Keep the vectors the `index` action returns (`main.py` saves them to `outputs/index.npz`) and re-index, or search them on your own CPU.
+</Aside>
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU with 16 GB or more as shipped, BF16. It ran on a real RTX 4090 24 GB (card peak 10,210 MiB) and a real RTX 2000 Ada 16 GB (card peak 9,794 MiB) with the same page rankings. Under an emulated PyTorch cap on the RTX 4090 it gave the same answers at 12, 10 and 9.5 GiB; 9 GiB ran out of memory, also with 1024 image tokens. We did not get a real 12 GB card. |
+| **Driver** | NVIDIA driver 550 or newer (the backend installs torch 2.7.1 with CUDA 12.6). |
+| **Disk** | About 16 GB: the backend's venv plus 9.1 GB of weights. |
+| **Python** | The backend runs on CPython 3.10 to 3.12 (3.12 on the workers) with torch 2.7.1, transformers 5.17.0, flash-attn 2.8.1 from a prebuilt wheel (no compiling) and the authors' `omnievie` package pinned to commit `af998169`. The client scripts need Python 3.9 or newer. |
+| **ffmpeg** | Only for video. The backend falls back to the `imageio-ffmpeg` binary when the machine has none. |
+| **Inputs** | Page images (`.jpg`, `.png`; turn a PDF into pages with `pdftoppm -r 120 -jpeg report.pdf pages/report`), videos (`.mp4`, ...) and texts. Questions are text, optionally with an image. |
+| **Licence** | Apache-2.0 on the model card. Built on Qwen3.5-4B. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/backend.py) | The custom backend: downloads the weights, runs the authors' `omnievie` package on the GPU and keeps an in-memory index. Actions `index`, `search`, `localize`, `query_vectors`, `embed`, `stats` and `reset`. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, `omnievie` at commit `af998169`, `torch==2.7.1`, `transformers==5.17.0`, flash-attn 2.8.1, ...). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, indexes your folders, asks your questions, draws the boxes, saves the vectors and repeats the search on your own CPU. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`sample/04_phak_ch2-04.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/sample/04_phak_ch2-04.jpg) | A public-domain page from the FAA Pilot's Handbook, chapter 2. |
+| [`sample/15_phak_ch13-07.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/sample/15_phak_ch13-07.jpg) | A public-domain page from the FAA Pilot's Handbook, chapter 13. |
+| [`sample/NIST.AI.100-1-12.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/sample/NIST.AI.100-1-12.jpg) | A public-domain page from NIST AI RMF 1.0. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/.env.example) | The settings `main.py` and `publish.py` read, placeholders only. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/.gitignore) | Keeps `.env`, `dist/` and `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/README.md) | The full request format, every option and every number we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment on Python 3.10 to 3.12 and install the backend's dependencies (the SDK is the `inferencekey` line; see [Custom backends](/en/guides/custom-backends/) for how to install it today). The flash-attn wheels in `requirements.txt` are for Linux x86_64:
+
+   ```bash
+   python3.12 -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start downloads the 9.1 GB checkpoint from Hugging Face, loads it in BF16 and runs a warm-up text and image. It needs a CUDA GPU: without one `setup()` stops with `OmniEVIE needs a CUDA GPU (BF16)`.
+
+   ```bash
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:OmniEVIEBackend
+   ```
+
+3. Wait until it is ready, index the three sample pages, then ask a question with localization:
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # 200 once setup() has finished
+
+   python - <<'EOF' > index.json
+   import base64, json, pathlib
+   items = [{"id": p.name, "image": base64.b64encode(p.read_bytes()).decode()}
+            for p in sorted(pathlib.Path("sample").glob("*.jpg"))]
+   print(json.dumps({"id": "index-1", "input": {"action": "index", "items": items}}))
+   EOF
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" --data-binary @index.json > indexed.json
+
+   curl -s -X POST http://127.0.0.1:8099/process -H "Content-Type: application/json" \
+     -d '{"id": "q-1", "input": {"action": "search", "query": "the risk management process drawn as a colored circular diagram", "target": "image", "top_k": 3, "localize": true}}'
+   ```
+
+4. The `index` answer lists, per page, `modality`, `vectors` (at most 128), `bytes`, `seconds` and `codes_b64` (the int8 vectors, keep them), plus the card's `vram_peak_mib`. The `search` answer has `hits` (`rank`, `id`, `score`, `modality`, and for the first hit `box` as normalized x0, y0, x1, y1 on the page, or `span_sec` and `peak_sec` for a video), `records`, `encode_query_seconds`, `search_ms` (one CPU thread) and `localize_seconds`. For a video, index an item with `video` (base64 MP4) instead of `image`; the [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/README.md#the-request) lists every action and field.
+
+</Steps>
+
+<Aside type="note">
+We checked this path on 2026-12-10, on the GPU, during the deploy test. On the RTX 4090 and on the RTX 2000 Ada, the InferenceKey worker started this exact `backend.py` and `requirements.txt` with the same SDK runtime, `python -m inferencekey.backend.serve` with `backend:OmniEVIEBackend` (on port 18000 instead of 8099): `setup()` took 12.4 s on the RTX 4090 and 30.3 s on the RTX 2000 Ada, the health check passed, and every `index` and `search` call of the benchmark reached `/process` through the worker. We did not send the `curl` requests above by hand to a loopback port, and we did not repeat the check on a CPU: the backend needs CUDA and the authors ship no tiny checkpoint. The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered GPU worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`), a data-plane key (`ik_live_`), your project slug and your worker id (16 GB or more). See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   cp .env.example .env
+   pip install requests numpy pillow   # plus the SDK
+   ```
+
+2. Publish the backend once (or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, indexes `sample/` (or the folders you pass), saves the vectors to `outputs/index.npz`, asks each question, draws the boxes in `outputs/`, and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it). Pass absolute or correct relative paths: a folder that does not exist is indexed as zero records.
+
+   ```bash
+   python main.py                    # indexes sample/ (3 pages) and asks two questions
+   python main.py pages/ clips/ -q "the crash test dummies" -q "risk tolerance"
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("OMNIEVIE_WORKLOAD_SLUG", "omnievie")
+BACKEND_SLUG = os.environ.get("OMNIEVIE_BACKEND_SLUG", "omnievie")
+
+mgmt = ManagementClient.from_env()
+keys = ("OMNIEVIE_ATTN", "OMNIEVIE_MAX_IMAGE_TOKENS", "OMNIEVIE_VRAM_LIMIT_GIB", "OMNIEVIE_VIDEO_FPS",
+        "OMNIEVIE_VIDEO_WINDOWS", "OMNIEVIE_BOX_MAX_AREA")
+config = {"ready_timeout_secs": 2400, "request_timeout_secs": 900,
+          "env": {k: os.environ[k] for k in keys if os.environ.get(k)}}
+spec = WorkloadSpec(
+    name="OmniEVIE-4B evidence search",
+    slug=SLUG,
+    model="tencent/OmniEVIE-4B",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    # Must match the backend package; embedding puts it behind /v1/embeddings.
+    task_type="embedding",
+    worker_id=os.environ["IK_WORKER_ID"],
+    config=config,
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=2400)
+```
+
+A call is a JSON object with an `action`, sent to `POST {base}/endpoint/{project}/omnievie/v1/embeddings` with the `ik_live_` key:
+
+```bash
+# index a page (or "video": "<base64 mp4>", or "text": "...", or "url": "https://...")
+curl -s "$INFERENCEKEY_BASE_URL/endpoint/$INFERENCEKEY_PROJECT/omnievie/v1/embeddings" \
+  -H "Authorization: Bearer $INFERENCEKEY_API_KEY" -H "Content-Type: application/json" \
+  -d "{\"action\": \"index\", \"items\": [{\"id\": \"report-p12\", \"image\": \"$(base64 -w0 p12.jpg)\"}]}"
+# ask
+curl -s "$INFERENCEKEY_BASE_URL/endpoint/$INFERENCEKEY_PROJECT/omnievie/v1/embeddings" \
+  -H "Authorization: Bearer $INFERENCEKEY_API_KEY" -H "Content-Type: application/json" \
+  -d '{"action": "search", "query": "risk tolerance", "target": "image", "top_k": 3, "localize": true}'
+```
+
+The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/omnievie-4b-evidence-retrieval-custom-backend-private-nvidia/README.md#the-request) has the full format for every action.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-10, BF16, flash_attention_2, warm calls, real cards unless marked emulated. Corpus: 208 PDF pages (120 dpi JPEGs) from six public documents (NIST AI RMF 1.0, three chapters of the FAA Pilot's Handbook, the EIA Annual Energy Outlook 2023 narrative, the OmniEVIE technical report) and three public-domain NASA clips of about 2.5 minutes (480 px, 1 frame/s). 14 page questions and 6 video questions written by us.
+
+| | RTX 4090 24 GB | RTX 2000 Ada 16 GB |
+| --- | --- | --- |
+| Ready after `ensure()` on a fresh worker | 182.3 s, of which about 137 s were a worker misconfiguration on our side | 76.1 s (venv plus 9.1 GB of weights) |
+| `setup()` | 12.4 s (load 10.1 s, 8,765 MiB of weights on the GPU, warm-up 1.75 s) | 30.3 s |
+| Index one page | 0.33 s median on the GPU; 3.3 to 6.1 s round trip for 4 to 8 pages | 1.03 s median |
+| Index one 2.5-minute clip | 5.4 to 5.8 s | 9.6 to 10.4 s |
+| Whole corpus (211 records) | 186.5 s wall, 86.9 s on the GPU | 321.3 s wall, 240.4 s on the GPU |
+| Peak GPU memory (card) | 10,210 MiB | 9,794 MiB |
+| Encode a question | 0.05 s | 0.08 s |
+| Search 211 records, one CPU thread | 6 to 31 ms | 13 to 18 ms |
+| Box on a page / span in a clip | 0.03 to 0.6 s / 3.0 to 3.7 s | 0.08 s / 8.1 to 9.6 s |
+
+The index for the 211 records was 27,008 vectors, 1,728,512 bytes (8,192 bytes at most per record).
+
+| PyTorch memory cap (emulated on the RTX 4090, 10 pages and one clip) | Result |
+| --- | --- |
+| no cap | 0.39 s a page, PyTorch peak 9,209 MiB, process 10,070 MiB |
+| 12 GiB, 10 GiB, 9.5 GiB | same answers (0.44 s and 0.42 s a page at 12 and 9.5 GiB) |
+| 12 GiB with `OMNIEVIE_ATTN=sdpa` | same answers, 0.44 s a page |
+| 9 GiB, also with `OMNIEVIE_MAX_IMAGE_TOKENS=1024` | out of memory |
+
+Single-thread CPU search over a large index (the authors' `ThreeStageIndex`, AMD EPYC 75F3, one pinned thread, 20 real questions; the extra records are jittered copies of our 211, so read it for speed, not accuracy):
+
+| Records | Our median (min to max) | Build | RAM | Authors report |
+| --- | --- | --- | --- | --- |
+| 100,000 | 186.4 ms (117.8 to 313.1 ms) | 30 s | 5.1 GiB | 41.6 ms |
+| 1,000,000 | 287.0 ms (177.2 to 457.8 ms) | 354 s | 12.5 GiB | 55.0 ms |
+
+- Right page first for 10 of 14 page questions, all 14 in the top 5, on both cards and both backend versions.
+- Boxes: with the authors' default filter (`max_area_ratio` 0.05) only 5 of 14 questions got a box; with 0.15 (this backend's default) 11 did on the RTX 4090 (10 on the RTX 2000 Ada). Judged by eye, 7 of those 11 sit on the passage that answers the question, 1 on the figure caption and 3 on a page that is not the gold one.
+- Video: the right clip came first for 5 of 6 questions. With 1 frame/s and 8 windows (this backend's default) the peak landed on the asked moment for 4 of 6; with the authors' 0.5 frame/s and 4 windows, 2 of 6. One miss: "the aircraft body falls from the tall gantry" pointed at the opening slate, whose text describes the drop.
+- Our CPU search was about 4.5 to 5 times slower than the authors' figures; ten times the records cost 1.5 times the time. Across the two cards the top 3 were identical for 13 of 20 questions (BF16 numerics).
+
+## Troubleshooting
+
+- **`wait_until_ready()` does not return.** In our run it twice did not return on a workload that was already ready (more than 10 minutes and more than 1 minute); the calls themselves worked. If it hangs, call the endpoint directly.
+- **`the index is empty; send an 'index' request first` after a redeploy.** The index lives in the backend process. Publishing backend 0.1.1 redeployed both running workloads and emptied it. Re-index, or keep the `codes_b64` vectors and search them yourself.
+- **`main.py` reports `index: 0 records`.** The paths you passed do not exist from where you run it: a missing folder is indexed as zero records. Pass absolute or correct relative paths.
+- **Few or no boxes on text-heavy pages.** The authors' `max_area_ratio` of 0.05 dropped most boxes on our pages (5 of 14 had one). Set `OMNIEVIE_BOX_MAX_AREA` (default 0.15 here, 11 of 14 had a box).
+- **The video span misses the moment.** At the authors' 0.5 frame/s and 4 windows only 2 of 6 peaks were right. `OMNIEVIE_VIDEO_FPS` and `OMNIEVIE_VIDEO_WINDOWS` (defaults 1.0 and 8 here, 4 of 6 right) scan the clip more finely, at 3.0 to 3.7 s a clip on the RTX 4090 instead of 1.7 to 2.1 s.
+- **Request refused for its size.** `/v1/embeddings` accepts bodies up to 2 MiB: keep a page under about 1.4 MB and a clip under about 1.5 MB of file (we sent 480 px clips at 1 frame/s), or pass a `url`. `main.py` groups files to stay under the limit.
+- **CUDA out of memory on a small card.** The model needed more than 9 GiB for PyTorch in our emulated test, also with `OMNIEVIE_MAX_IMAGE_TOKENS=1024`. Use a card with 12 GB or more (16 GB as tested).
+- **`flash-attn unavailable ... falling back to sdpa` in the log.** The flash-attn wheel does not match the torch and CUDA in the venv. `OMNIEVIE_ATTN=sdpa` gave the same answers in our test, 0.44 s a page against 0.39 s.
+- **`local search skipped` at the end of `main.py`.** The local CPU search needs a CPU torch, `transformers==5.17.0` and the `omnievie` package installed with `--no-deps` (it imports transformers even for the index); the README has the exact `pip` line.
+- **The first deploy on a new worker takes minutes.** The worker builds the venv (about 28 s with `uv` on our host) and downloads 9.1 GB of weights: 76.1 s to ready on a fresh RTX 2000 Ada worker.
+- **A second request waits.** The backend serves one request at a time per worker.
+
+## FAQ
+
+**How much GPU memory does OmniEVIE-4B need?** About 10 GB on the card while indexing: 10,210 MiB on the RTX 4090 and 9,794 MiB on the RTX 2000 Ada, of which 8,765 MiB are the weights. Under an emulated PyTorch cap it gave the same answers at 9.5 GiB and ran out of memory at 9 GiB.
+
+**Does OmniEVIE-4B run on a 12 GB card?** We did not get a real 12 GB card. Under an emulated 12 GiB cap on the RTX 4090 it gave the same answers, so a 12 GB card should work and a 10 GB card is tight. A real 16 GB RTX 2000 Ada worked, at 1.03 s a page.
+
+**Can I use OmniEVIE-4B commercially?** The model card says Apache-2.0. The model is built on Qwen3.5-4B; check the model card for anything that applies to the base model.
+
+**Does it work with the OpenAI API?** It sits behind `/v1/embeddings`, and a body with an OpenAI-style `input` (a string or a list of strings) runs the `embed` action. Each embedding comes back as a list of 64-number vectors, not one flat vector, so code that expects a single vector per text needs changing. Search and localization use the `action` bodies above. We did not test it with the OpenAI client.
+
+## Read more
+
+<LinkCard title="Full write-up: OmniEVIE-4B on a 16 GB card" href="https://inferencekey.com/research/omnievie-4b-multimodal-search-one-gpu" description="The test, the boxes on our pages, the video moments, the CPU search at a million records and what went wrong." />
+<LinkCard title="Video: an evidence desk over PDFs and video" href="https://youtu.be/ZYBNYM9Marw" description="OmniEVIE-4B deployed on one GPU: the right page and spot, the video moment, CPU search speed and the smallest card, with the numbers on screen." />
+<LinkCard title="OmniEVIE-4B on Hugging Face" href="https://huggingface.co/tencent/OmniEVIE-4B" description="The authors' model card, weights and licence." />

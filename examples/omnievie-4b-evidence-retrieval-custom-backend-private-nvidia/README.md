@@ -27,6 +27,9 @@ your NVIDIA worker. One endpoint does both jobs: index documents, then ask.
   worker (the backend falls back to the `imageio-ffmpeg` binary).
 - Backend: custom (`omnievie`), task type `embedding`   Policy: `fixed`
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy
+OmniEVIE-4B](https://docs.inferencekey.com/en/deploy/omnievie-4b/).
+
 ## What we measured (2026-12-10)
 bf16, flash_attention_2, warm calls. Corpus: 208 PDF pages (120 dpi JPEGs) from
 six public documents (NIST AI RMF 1.0, three chapters of the FAA Pilot's
