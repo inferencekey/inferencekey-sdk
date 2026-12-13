@@ -41,7 +41,10 @@ You need:
 
    ```bash
    npm i @inferencekey/sdk
+   npm pkg set type=module
    ```
+
+   The TypeScript snippets below use top-level `await`, so the project is an ES module and you run them with `npx tsx`.
 
    </TabItem>
    </Tabs>
@@ -52,7 +55,9 @@ You need:
 
 2. ### Create a project
 
-   Open the [dashboard](https://cloud.inferencekey.com) and create a project. Note its **Slug** (the New project page shows it under the name): it is the project you pass to the SDK. This tutorial uses `acme`; replace it with your own slug everywhere below.
+   Signing up creates your account and its tenant, but no project. Open the [dashboard](https://cloud.inferencekey.com), go to **Platform Management > Projects** and click **New Project**. Enter a **Name** and click **Create project**. If you already have a project, you can use it instead.
+
+   Note the project's **Slug** (the **New project** page shows it under the name): it is the project you pass to the SDK. This tutorial uses `acme`; replace it with your own slug everywhere below.
 
 3. ### Connect a worker
 
@@ -126,7 +131,7 @@ You need:
    ```
 
    ```bash
-   node provision.ts
+   npx tsx provision.ts
    ```
 
    </TabItem>
@@ -207,7 +212,7 @@ You need:
    ```
 
    ```bash
-   node chat.ts
+   npx tsx chat.ts
    ```
 
    </TabItem>

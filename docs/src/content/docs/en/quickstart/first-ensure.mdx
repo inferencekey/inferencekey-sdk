@@ -164,8 +164,10 @@ applying it, `OnDrift` has modes for that.
      </TabItem>
      <TabItem label="TypeScript">
        ```bash
-       node provision.ts
+       npx tsx provision.ts
        ```
+
+       The script uses top-level `await`: run it in an ES module project (`npm pkg set type=module`).
      </TabItem>
    </Tabs>
 
