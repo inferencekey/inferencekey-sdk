@@ -48,8 +48,8 @@ through its Transformers backend from the authors' Hub code,
 | Peak GPU memory | 21,818 MiB | 14,488 MiB of 16,380 |
 | Decode, one request | 48.7 to 49.2 tok/s | 15.2 tok/s |
 | Four requests at once (`max_in_flight` 8) | 193 tok/s together, 10.6 s for 4 x 512 tokens | - |
-| Service-desk agent, thinking | right in every endpoint run (our 10 checks), 36.6 to 46.8 s | right 2 of 2, 106 to 118 s |
-| Service-desk agent, fast mode (`NANBEIGE_THINKING=0`) | 12.0 to 16.3 s; ticket opened in 9 of 11 runs, loaner linked in 3 of 11 | - |
+| Service-desk agent, thinking | all 10 of our checks in 16 of 17 runs (all settings); the other left the loaner off the ticket; 36.6 to 46.8 s through the endpoint | right 2 of 2, 106 to 118 s |
+| Service-desk agent, fast mode (`NANBEIGE_THINKING=0`) | 12 to 18 s; ticket opened in 9 of 11 runs, loaner linked in 3 of 11 | - |
 | Handbook with 3 policies hidden at 4K / 32K / 60K tokens | 3 of 3 at every size; first token 1.6 / 19.1 / 50.2 s | 3 of 3 at 4K and 32K; first token 2.1 / 30.0 s |
 
 ### Which GPU (VRAM ladder)
@@ -62,7 +62,8 @@ through its Transformers backend from the authors' Hub code,
 | RTX 2000 Ada 16 GB | vLLM BF16, 32,768 window | 14,488 MiB | 15.2 tok/s | right | real |
 | 12 GB cap | vLLM BF16, fp8 KV, util 0.47, 16,384 window | 10,944 MiB | 49 tok/s | right | emulated on the 3090 |
 | about 5 GB | official Q6_K GGUF, llama.cpp b13171, KV q8_0/q5_1, 16,384 window | 4,774 MiB | 99 tok/s | agent 1 of 2 fully right (loaner not linked once) | memory used on the 3090 |
-| about 4 GB | official Q4_K_M GGUF, llama.cpp b13171, KV q5_1/q5_1, 16,384 window | 3,786 MiB | 107 tok/s | right | memory used on the 3090 |
+| about 4 GB | official Q4_K_M GGUF, llama.cpp b13171, KV q5_1/q5_1, 16,384 window | 3,786 MiB | 107 tok/s | agent 7 of 8 fully right (loaner not linked once); 3 of 3 at 4K | memory used on the 3090 |
+| about 5.5 GB | same Q4_K_M, 40,960 window | 5,490 MiB | 108 tok/s; 32K prompt: first token 19.7 s, then 24.2 tok/s | 3 of 3 at 32K | memory used on the 3090 |
 
 The caps are vLLM's `--gpu-memory-utilization` on the 24 GB card; the GGUF
 rows are the memory llama.cpp used on it. No real 8 or 12 GB card was in stock.
@@ -121,9 +122,10 @@ The answer comes in `choices[0].message.content`, the thinking in
    directly it worked. So `main.py` sets it with
    `--default-chat-template-kwargs` on a second workload.
 2. **Fast mode skips steps.** In 11 fast runs it opened the ticket 9 times and
-   linked the loaner laptop 3 times; twice it stopped and asked before opening
-   the ticket. With thinking, every run did all four steps. Use thinking for
-   actions, fast mode for answers.
+   linked the loaner laptop 3 times; once it stopped to ask before opening the
+   ticket, and once it told the employee a ticket was open without creating it.
+   With thinking, 16 of 17 runs passed all our checks (the other one left the
+   loaner off the ticket). Use thinking for actions, fast mode for answers.
 3. **Long prompts are slow to read.** About 1,200 prompt tokens per second at
    60K on the RTX 3090 (50 s to the first token) and 750 per second at 120K.
    A repeated prefix is cached by vLLM (the same 60K handbook a second time:
