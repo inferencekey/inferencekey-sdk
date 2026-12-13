@@ -25,7 +25,7 @@ InferenceKey separates the **control plane** (provision and reconcile workloads)
 One application typically holds **one `ik_sdk_` token** (it manages a project's workloads) and **many `ik_live_` tokens** — one per workload, so that the credential for your `support-bot` cannot call your `billing` embedder. This is the least-privilege model: a leaked data key exposes exactly one workload's inference, never your provisioning.
 
 <Aside type="tip">
-Mint `ik_sdk_` and `ik_live_` tokens in the **[dashboard](https://cloud.inferencekey.com)**. Create an account or open the dashboard there to generate keys for your project and workloads.
+Create `ik_sdk_` and `ik_live_` tokens in the **[dashboard](https://cloud.inferencekey.com)**: SDK tokens on **Platform Management > SDK Tokens** (pick the project), API keys on **Platform Management > API Keys** (scope each key to specific endpoints or to the entire project).
 </Aside>
 
 ## Token formats

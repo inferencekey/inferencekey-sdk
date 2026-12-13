@@ -1,6 +1,6 @@
 ---
 title: Common errors & how to fix them
-description: "The real error messages and codes the InferenceKey SDK raises: wrong token type, scope and project mismatches, missing config, invalid specs, auth failures, 404s and server restarts mid-request (server_shutting_down), with the cause and the fix for each, in Python and TypeScript."
+description: "The real error messages and codes the InferenceKey SDK raises: wrong token type, scope and project mismatches, missing config, invalid specs, auth failures, 404s, a workload with no worker (no_workers_available) and server restarts mid-request (server_shutting_down), with the cause and the fix for each, in Python and TypeScript."
 ---
 
 import { Tabs, TabItem, Aside, Card, CardGrid, LinkCard } from "@astrojs/starlight/components";
@@ -522,6 +522,36 @@ transfer error the same way and request the whole file again.
 
 ---
 
+## `no_workers_available`: the workload has no worker
+
+An inference call reached a workload that no worker serves. The most common case is a
+new workload with the default execution policy (`fixed`): `ensure()` created it, but
+no worker is assigned to it yet.
+
+<Tabs syncKey="lang">
+<TabItem label="Python">
+```text
+inferencekey.errors.ApiError: api error (status 503): {"error":{"message":"Workload 'support-bot' is not being served by any worker: no worker is assigned to it. Retrying will not help: add a worker to the project on the Workers page, then assign it with Add worker on the Workloads page.","type":"service_unavailable_error","param":null,"code":"no_workers_available"}}
+```
+</TabItem>
+<TabItem label="TypeScript">
+```text
+Error: api error (status 503): {"error":{"message":"Workload 'support-bot' is not being served by any worker: no worker is assigned to it. Retrying will not help: add a worker to the project on the Workers page, then assign it with Add worker on the Workloads page.","type":"service_unavailable_error","param":null,"code":"no_workers_available"}}
+```
+</TabItem>
+</Tabs>
+
+- **Symptom**: the first call to a new workload fails at once with `503` and `no_workers_available`, and the message says "no worker is assigned to it". The response carries `x-should-retry: false` and no `Retry-After`.
+- **Cause**: a `fixed` workload gets no worker by itself. Until you assign one, nobody serves its endpoint.
+- **Fix**: retrying does not help. Add a worker to the project on **Platform Management > Workers** (**Add project** on the worker's card), then open **Project View > Workloads**, click **Add worker** on the workload and assign the worker. Call again once it is serving (`mgmt.wait_until_ready(slug)` / `mgmt.waitUntilReady(slug)` waits for it). See [Assign a worker](/en/quickstart/first-ensure/#assign-a-worker).
+
+The workload name in the message is the workload's name (its slug when it has none). The
+same code with another reason (for example a backend that failed to start and is being
+retried) says what happens next in the rest of the message, and carries a `Retry-After`
+header when retrying later can help.
+
+---
+
 ## Quick reference
 
 | What you see | Plane / status | Python type | Cause in one line |
@@ -535,6 +565,7 @@ transfer error the same way and request the whole file again.
 | `authentication failed: …` | 401 | `AuthError` | Credential missing, invalid, or expired |
 | `not found: …` | 404 | `ApiError` | Workload/project does not exist |
 | `api error (status 503): …server_shutting_down…` or a stream that stops early | 503 / stream error | `ApiError` | The server restarted before the answer was complete: [retry the request](#server_shutting_down-retry-the-request) |
+| `api error (status 503): …no_workers_available…` | 503 | `ApiError` | No worker serves the workload: [assign a worker](#no_workers_available-the-workload-has-no-worker) |
 
 In TypeScript every row above arrives as a single `Error`; match on the message text (and the
 bracketed code for the `403` rows).

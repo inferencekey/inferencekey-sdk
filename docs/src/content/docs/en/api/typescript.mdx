@@ -125,6 +125,9 @@ Waits until `workloadSlug` is serving, reporting progress as the platform
 schedules a worker, provisions a cloud GPU, and boots the runtime. Resolves when
 the platform reports the `ready` phase; rejects on an `error` phase or after
 `timeoutMs`.
+A `fixed` workload with no worker stays in the `scheduling` phase until you
+[assign a worker](/en/quickstart/first-ensure/#assign-a-worker), so assign it
+before you wait.
 
 This lives on the **`ManagementClient`** (control plane): progress is streamed
 over the `ik_sdk_` token, so no `ik_live_` data key is needed. By default it

@@ -142,9 +142,11 @@ These surface as `PermissionDenied` in the SDK. See
 
 <Steps>
 
-1. **Create in the dashboard.** Both `ik_sdk_` and `ik_live_` tokens are minted in
+1. **Create in the dashboard.** Both `ik_sdk_` and `ik_live_` tokens are created in
    the [dashboard](https://cloud.inferencekey.com). Control tokens are
-   issued for a project; data tokens are issued for a workload.
+   issued for a project on **Platform Management > SDK Tokens**; data tokens
+   (API keys) are issued for one or more workloads, or the entire project, on
+   **Platform Management > API Keys**.
 
 2. **Copy it once.** The full secret is **shown only at creation time**. The
    dashboard stores a hash, not the raw token — if you lose it, you cannot read it
@@ -155,7 +157,7 @@ These surface as `PermissionDenied` in the SDK. See
    per workload). Never commit a token to source control.
 
 4. **Rotate or revoke.** Generate a replacement and update the environment, then
-   revoke the old token in the dashboard. Revoking takes effect immediately:
+   revoke the old token on the same screen. Revoking takes effect immediately:
    control calls start returning `403`, data calls start returning `AuthError`.
 
 </Steps>

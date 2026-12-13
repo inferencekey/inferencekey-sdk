@@ -185,19 +185,63 @@ It carries the resolved identifiers:
 - **`project_slug`** / `projectSlug` — the project the workload lives in.
 - **`workload_slug`** / `workloadSlug` — the slug the platform converged on.
 
-You pass that `workload_slug` straight into the data plane to call inference,
-no need to hard-code the slug a second time:
+## Assign a worker
 
-<Aside type="note" title="Cold start? Wait for it to be ready">
-  A freshly-provisioned workload is **cold** — the platform has to schedule a
-  worker, provision a GPU, and boot the serving runtime, which can take minutes.
-  `mgmt.wait_until_ready(slug)` / `mgmt.waitUntilReady(slug)` blocks until it is
-  serving, streaming live progress (scheduling → provisioning → bootstrapping →
-  ready) over your `ik_sdk_` token. Call it between `ensure()` and your first
-  inference request. See the API reference
+`ensure()` creates the workload, but it does not give it a worker. With the
+default execution policy (`fixed`, used when you do not set
+`execution_policy`), the workload has **no worker until you assign one**, and
+every call to its endpoint answers `503 no_workers_available` with "no worker is
+assigned to it" until then. Assign it in the
+[dashboard](https://cloud.inferencekey.com):
+
+<Steps>
+
+1. **Add the worker to the project.**
+
+   Open **Platform Management > Workers**. If you have no worker yet, click
+   **Add GPU capacity** and connect one: on **Private host**, pick your tenant,
+   click **Show command** (or **Copy**) and run the command on your GPU machine,
+   or deploy a cloud GPU from the same dialog. Then click **Add project** on the worker's card, tick your
+   project and click **Save assignments**.
+
+2. **Assign the worker to the workload.**
+
+   Open **Project View > Workloads** and click **Add worker** on the
+   `support-bot` workload. On **Pick existing worker**, choose the worker and
+   click **Assign worker**. The **Deploy new cloud GPU** tab of the same dialog
+   deploys a new cloud GPU for this workload instead.
+
+</Steps>
+
+<Aside type="tip" title="Assign it from code">
+  Once the worker is in the project, you can also pass its ID as `worker_id` /
+  `workerId` in the `WorkloadSpec`: `ensure()` then assigns that worker to the
+  workload. The worker must already be in the project, otherwise the call is
+  rejected.
+</Aside>
+
+An `autoscaling` or `scheduled` workload gets its workers from the `workers`
+block of its `execution_policy_config` (cloud GPUs or the private workers you
+list), so it does not need this step. See
+[Execution policies](/en/reference/backends-and-policies/#execution-policies).
+
+<Aside type="note" title="Wait until it is serving">
+  The first start of a worker on a workload can take minutes: it boots the
+  serving runtime and loads the model. `mgmt.wait_until_ready(slug)` /
+  `mgmt.waitUntilReady(slug)` blocks until the workload is serving, streaming
+  live progress over your `ik_sdk_` token. Call it after you assign the worker:
+  a `fixed` workload with no worker stays in the scheduling phase, waiting for a
+  worker to be assigned, until the wait times out. See the API reference
   ([Python](/en/api/python/#wait_until_ready) ·
   [TypeScript](/en/api/typescript/#mgmtwaituntilreadyworkloadslug-opts)).
 </Aside>
+
+## Call it
+
+With a worker assigned, pass the `workload_slug` straight into the data plane to
+call inference, no need to hard-code the slug a second time. You need an
+`ik_live_` API key for it: create one on **Platform Management > API Keys** (see
+[Your first call](/en/quickstart/first-call/)).
 
 <Tabs syncKey="lang">
   <TabItem label="Python">

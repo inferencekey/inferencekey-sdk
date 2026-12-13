@@ -30,7 +30,7 @@ npm install @inferencekey/sdk
   </TabItem>
 </Tabs>
 
-Then grab two tokens from the [dashboard](https://cloud.inferencekey.com) — that's what the rest of this page covers.
+Then create two tokens in the [dashboard](https://cloud.inferencekey.com): that's what the rest of this page covers.
 
 ## The two tokens
 
@@ -51,15 +51,15 @@ The prefix tells you which is which: control-plane tokens start with `ik_sdk_`, 
 
 ## Where to get each one
 
-Both live in the [dashboard](https://cloud.inferencekey.com), but on different screens because they have different blast radius.
+Both live in the [dashboard](https://cloud.inferencekey.com), under **Platform Management**, but on different screens because they have different blast radius.
 
 <Steps>
 
-1. **`ik_sdk_` — the Tokens screen.**
-   Open your project in the dashboard and go to **Tokens**. Create an SDK token; it is bound to that project. This is the value your `ManagementClient` reads.
+1. **`ik_sdk_`: Platform Management > SDK Tokens.**
+   Open **Platform Management > SDK Tokens**, pick your project and click **+ New SDK Token**. Keep the default scopes and click **Create token**; the token is bound to that project and shown only once. This is the value your `ManagementClient` reads.
 
-2. **`ik_live_` — the API Keys screen.**
-   Go to **API Keys** and mint a key. Choose its **access scope**: either **specific endpoints** (one or more workloads — the narrowest, recommended choice) or **the entire project**. Hand each app the narrowest key it needs. This is the value you pass to `data.endpoint(...)`.
+2. **`ik_live_`: Platform Management > API Keys.**
+   API keys are not created automatically. Open **Platform Management > API Keys**, click **+ New API Key** and choose its **Access scope**: either **Specific endpoints** (one or more workloads, the narrowest and recommended choice) or **Entire project**. Click **Create key**. Hand each app the narrowest key it needs. This is the value you pass to `data.endpoint(...)`.
 
 </Steps>
 
@@ -72,7 +72,7 @@ Both live in the [dashboard](https://cloud.inferencekey.com), but on different s
 
 ### Project-wide keys
 
-When you pick **"Entire project"** for a key's scope, it is granted a
+When you pick **Entire project** for a key's access scope, it is granted a
 `projectSlug/*` wildcard and can call **every workload in the project, including
 ones created later**. This is handy when you don't want to re-issue or reassign
 a key every time you add a workload — for example minting the key *before* the

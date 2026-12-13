@@ -12,6 +12,10 @@ export default defineConfig({
   // Default locale lives under /en/; send the bare root there.
   redirects: {
     "/": "/en/",
+    // Old links to the quickstart without the locale prefix land on the
+    // end-to-end tutorial instead of a soft 404.
+    "/quickstart": "/en/quickstart/tutorial/",
+    "/quickstart/": "/en/quickstart/tutorial/",
   },
   integrations: [
     starlight({

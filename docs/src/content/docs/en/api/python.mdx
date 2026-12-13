@@ -92,7 +92,7 @@ def wait_until_ready(
 ) -> None
 ```
 
-Wait until `workload_slug` is serving, reporting progress as the platform schedules a worker, provisions a cloud GPU, and boots the runtime. Returns when the platform reports the `ready` phase; raises [`ApiError`](#apierror) on an `error` phase or `TimeoutError` after `timeout` seconds.
+Wait until `workload_slug` is serving, reporting progress as the platform schedules a worker, provisions a cloud GPU, and boots the runtime. Returns when the platform reports the `ready` phase; raises [`ApiError`](#apierror) on an `error` phase or `TimeoutError` after `timeout` seconds. A `fixed` workload with no worker stays in the `scheduling` phase until you [assign a worker](/en/quickstart/first-ensure/#assign-a-worker), so assign it before you wait.
 
 This lives on the **`ManagementClient`** (control plane): progress is streamed over the `ik_sdk_` token, so no `ik_live_` data key is needed. By default it prints a live progress view to the terminal (a phase bar on a TTY, plain lines in CI); pass your own `on_progress` to handle each [`ReadinessEvent`](#readinessevent) yourself, or `silent=True` to suppress output. Call it right after `ensure()` provisions a cold worker.
 

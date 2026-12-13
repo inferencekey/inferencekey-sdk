@@ -21,9 +21,11 @@ Inference happens on the **data plane**. You reach a workload through its OpenAI
 
 1. A workload that already exists — you have its `workload_slug` (for example `support-bot`) from `ensure()`.
 
-2. An `ik_live_` key **scoped to that workload**. Generate one per workload in the [dashboard](https://cloud.inferencekey.com); pass a different key for each workload your app calls.
+2. A worker **assigned to that workload**. With the default execution policy (`fixed`) no worker is assigned for you: add the worker to the project on **Platform Management > Workers** (**Add project** on its card), then click **Add worker** on the workload on **Project View > Workloads**. See [Assign a worker](/en/quickstart/first-ensure/#assign-a-worker).
 
-3. The SDK installed and your environment configured:
+3. An `ik_live_` API key **scoped to that workload**. API keys are not created automatically: open **Platform Management > API Keys**, click **+ New API Key**, keep **Specific endpoints** under **Access scope** and tick the workload's endpoint (or choose **Entire project**), then click **Create key**. Pass a different key for each workload your app calls.
+
+4. The SDK installed and your environment configured:
 
    <Tabs syncKey="lang">
      <TabItem label="Python">
@@ -194,9 +196,20 @@ Under the hood the endpoint speaks **server-sent events**, terminated by `data: 
     The key belongs to a different project than the `DataClient`. Check `INFERENCEKEY_PROJECT` and the key's scope.
   </Card>
   <Card title="403 scope_insufficient" icon="warning">
-    The key isn't scoped to this workload. Generate a key for this workload in the dashboard.
+    The key isn't scoped to this workload. Create a key for this workload on **Platform Management > API Keys**.
+  </Card>
+  <Card title="503 no_workers_available" icon="warning">
+    "No worker is assigned to it": the workload has no worker. Retrying does not help. [Assign a worker](/en/quickstart/first-ensure/#assign-a-worker), then call again.
   </Card>
 </CardGrid>
+
+A `503` with `no_workers_available` means the assignment step is missing. The message names the workload and the fix:
+
+```text
+Workload 'support-bot' is not being served by any worker: no worker is assigned to it. Retrying will not help: add a worker to the project on the Workers page, then assign it with Add worker on the Workloads page.
+```
+
+See [`no_workers_available`](/en/reference/common-errors/#no_workers_available-the-workload-has-no-worker) in Common errors.
 
 The SDK raises typed errors — `AuthError`, `PermissionDenied`, `ValidationError`, `ApiError` — all subclasses of `InferenceKeyError`. See [Common errors](/en/reference/common-errors/).
 
@@ -221,9 +234,13 @@ The SDK raises typed errors — `AuthError`, `PermissionDenied`, `ValidationErro
   <LinkCard
     title="Open the dashboard"
     href="https://cloud.inferencekey.com"
-    description="Create an account, mint per-workload ik_live_ keys, and watch traffic."
+    description="Create an account, create per-workload ik_live_ keys on API Keys, and watch traffic."
   />
 </CardGrid>
+
+## Going to production
+
+When you are ready to run your workloads in production, see the [plans](https://inferencekey.com/#sec-pricing) or talk to sales at [sales@inferencekey.com](mailto:sales@inferencekey.com).
 
 ---
 

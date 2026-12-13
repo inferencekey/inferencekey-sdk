@@ -38,13 +38,13 @@ The policy *name* (`fixed` / `scheduled` / `autoscaling`) is the stable contract
 
 ### Worker — *where it runs*
 
-Omit `worker_id` and the platform places the workload on shared **cloud** capacity. Pass a `worker_id` to pin it to a **private** worker you have registered (your own GPU box / on-prem node). Same spec, one extra field:
+Omit `worker_id` and a `fixed` workload has **no worker until you assign one** (see [Assign a worker](/en/quickstart/first-ensure/#assign-a-worker)); an `autoscaling` or `scheduled` workload gets its workers from the `workers` block of its `execution_policy_config`. Pass a `worker_id` to assign a **private** worker you have registered (your own GPU box / on-prem node); the worker must already be in the project. Same spec, one extra field:
 
 <Tabs syncKey="lang">
   <TabItem label="Python">
 
 ```python
-# Cloud (default): no worker_id — platform places it.
+# No worker_id: assign a worker later (fixed), or the policy's workers config places it.
 WorkloadSpec(name="...", slug="...", model="...", backend=Backend.VLLM)
 
 # Private: pin to a registered worker.
@@ -56,7 +56,7 @@ WorkloadSpec(name="...", slug="...", model="...", backend=Backend.VLLM,
   <TabItem label="TypeScript">
 
 ```ts
-// Cloud (default): no workerId — platform places it.
+// No workerId: assign a worker later (fixed), or the policy's workers config places it.
 { name: "...", slug: "...", model: "...", backend: Backend.Vllm }
 
 // Private: pin to a registered worker.
