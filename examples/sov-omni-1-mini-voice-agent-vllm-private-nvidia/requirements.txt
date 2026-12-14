@@ -1,0 +1,5 @@
+# local, unpublished build, see README: `maturin develop` from ../../bindings/python
+# inferencekey>=0.1.0   # uncomment once published to PyPI
+requests>=2.31
+huggingface_hub>=0.30
+# also needs ffmpeg on PATH (cuts the authors' example WAV into turns)
