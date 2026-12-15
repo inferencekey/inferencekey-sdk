@@ -38,6 +38,8 @@ through its Transformers backend from the authors' Hub code,
   about 4 to 5 GB (measured on the RTX 3090, see below). That path uses the
   `llamacpp` backend, not this example.
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy Nanbeige4.3-3B](https://docs.inferencekey.com/en/deploy/nanbeige4-3-3b/).
+
 ## Measured (2026-12-13)
 
 | What | RTX 3090 24 GB | RTX 2000 Ada 16 GB |

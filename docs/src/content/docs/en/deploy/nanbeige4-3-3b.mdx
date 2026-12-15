@@ -1,0 +1,215 @@
+---
+title: How to deploy Nanbeige4.3-3B
+description: "Deploy Nanbeige4.3-3B, a 3B tool-calling agent, with vLLM on one 16 to 24 GB NVIDIA GPU: self-hosted or on InferenceKey. Tested on RTX 3090 and RTX 2000 Ada."
+sidebar:
+  label: Nanbeige4.3-3B (tool-calling agent)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Nanbeige4.3-3B** by the Nanbeige team (Apache-2.0) is a compact agent model with 3B non-embedding parameters, built as a looped transformer: 22 physical layers that run twice per token (44 layer passes, each with its own KV cache), with a 512K context. It was distilled from Nanbeige4.3-33B and is pitched for tool use, office work, coding and research, with a fast non-thinking mode. This guide serves the BF16 weights with vLLM 0.35.0 on one NVIDIA GPU in two ways, both with the InferenceKey SDK example: **self-hosted**, running `vllm serve` by hand, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-13 on a real RTX 3090 24 GB and on a real RTX 2000 Ada 16 GB.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU with 24 GB for a 65,536-token window in BF16 (peak 21,818 MiB on a real RTX 3090), or 131,072 tokens with an FP8 KV cache (21,794 MiB). The smallest real card that passed was an RTX 2000 Ada 16 GB with a 32,768-token window (14,488 MiB peak, 15.2 tok/s). A 12 GB setting (FP8 KV, 16,384 tokens, 10,944 MiB) was only emulated on the 24 GB card: no real 8 or 12 GB card was tested. |
+| **KV cache** | Twice a normal 3B model's: 176 KiB per token in BF16, because each of the 44 layer passes keeps its own K and V. |
+| **Disk** | 8.36 GB for the BF16 weights (safetensors), plus the vLLM install. |
+| **Runtime** | vLLM 0.35.0, which brings torch 2.14 with CUDA 13 wheels, so a CUDA 13 driver (580 or newer). We ran driver 580.65.06 (RTX 3090) and 595.112.07 (RTX 2000 Ada). vLLM 0.35.0 has no native Nanbeige class: it serves the model through its Transformers backend with the authors' Hub code (`--trust-remote-code`). |
+| **Licence** | Apache-2.0, weights not gated. The benchmark numbers on the model card are the authors'; we did not reproduce them. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/nanbeige43-3b-looped-agent-vllm-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/nanbeige43-3b-looped-agent-vllm-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/nanbeige43-3b-looped-agent-vllm-private-nvidia/main.py) | Deploys the model on InferenceKey with `ensure()`, lets 8 requests reach vLLM at once, asks the model card's question, runs a four-tool service-desk agent, saves `outputs/answers.json` and deletes the workload. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/nanbeige43-3b-looped-agent-vllm-private-nvidia/.env.example) | The variables `main.py` reads: tokens, project, worker id, thinking on or off, context, KV cache type, GPU share, parallel requests, vLLM version. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/nanbeige43-3b-looped-agent-vllm-private-nvidia/requirements.txt) | Client side: the SDK build and `requests`. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/nanbeige43-3b-looped-agent-vllm-private-nvidia/.gitignore) | Keeps `.env` and `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/nanbeige43-3b-looped-agent-vllm-private-nvidia/README.md) | The command explained, every number we measured, the GPU ladder, things to know and troubleshooting. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/nanbeige43-3b-looped-agent-vllm-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+This path runs the engine directly: vLLM serves an OpenAI-compatible API on your own machine, with no account and no platform. The SDK comes in on Option 2.
+
+<Steps>
+
+1. Create a virtual environment and install the vLLM release we measured (it pulls torch 2.14 for CUDA 13):
+
+   ```bash
+   python3 -m venv .venv && . .venv/bin/activate
+   pip install vllm==0.35.0 openai
+   ```
+
+2. Start vLLM with the example's command. The first start downloads the 8.36 GB of weights at the pinned revision. On a 16 GB card use `--max-model-len 32768` (or 28672 for margin); for 131,072 tokens on 24 GB add `--kv-cache-dtype fp8` instead of `auto`:
+
+   ```bash
+   vllm serve Nanbeige/Nanbeige4.3-3B --revision 2840e39d4ab71e0b7fc34c9ee2b3acfcae134a12 \
+     --trust-remote-code --max-model-len 65536 --kv-cache-dtype auto --gpu-memory-utilization 0.92 \
+     --max-num-seqs 8 --reasoning-parser qwen3 --enable-auto-tool-choice --tool-call-parser qwen3_coder \
+     --host 127.0.0.1 --port 8000
+   ```
+
+3. Wait until `curl -s http://127.0.0.1:8000/health` answers, then ask the model card's question with the OpenAI client. Pass your own system prompt in real use: without one the chat template inserts a default system prompt in Chinese.
+
+   ```python
+   from openai import OpenAI
+
+   client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="unused")
+   r = client.chat.completions.create(
+       model="Nanbeige/Nanbeige4.3-3B",
+       messages=[{"role": "user", "content": "Which number is bigger, 9.11 or 9.8?"}],
+       max_tokens=8192, temperature=0.6, top_p=0.95, extra_body={"top_k": 20},
+   )
+   print(r.choices[0].message.content)
+   ```
+
+4. The answer is in `content`; the thinking comes back separately in the message's reasoning field. With `tools=[...]` the model answers with OpenAI `tool_calls`. For agent work the authors recommend `temperature=1.0`. Calling vLLM directly, `extra_body={"chat_template_kwargs": {"enable_thinking": False}}` turns on the fast mode per request.
+
+</Steps>
+
+<Aside type="note">
+The same `vllm serve` command, with vLLM 0.35.0 and the same revision, ran verbatim (the worker adds host and port) through the InferenceKey worker on 2026-12-13, on a real RTX 3090 and on a real RTX 2000 Ada. On the same day we also ran `vllm serve` by hand on the RTX 3090 host, from the worker's own vLLM install, for the memory ladder and for direct calls (the agent, the card question and the per-request fast mode): the answers were right. We did not run the OpenAI client snippet above against a bare server.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same command runs on your registered NVIDIA worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code. The worker installs vLLM 0.35.0 itself.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`, scopes `workload:read`, `workload:write` and `assignment:write`), a data-plane key (`ik_live_`) whose allowed endpoints include this workload, your project slug and your worker id. See [Tokens](/en/quickstart/tokens/). Install the SDK as the [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/nanbeige43-3b-looped-agent-vllm-private-nvidia/README.md#run) says.
+
+   ```bash
+   cp .env.example .env
+   pip install -r requirements.txt
+   ```
+
+2. Deploy and call it. `main.py` runs `ensure()`, waits until vLLM serves, raises the assignment to 8 requests in flight, runs the calls, saves `outputs/answers.json` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py                      # thinking (default)
+   NANBEIGE_THINKING=0 python main.py  # fast mode, a second workload
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` for the built-in `vllm` backend, with `vllm_version` pinned:
+
+```python
+import os
+
+from inferencekey import (
+    Backend,
+    DataClient,
+    ExecutionPolicy,
+    InferenceKeyError,
+    ManagementClient,
+    WorkloadSpec,
+)
+
+MODEL = "Nanbeige/Nanbeige4.3-3B"
+REVISION = "2840e39d4ab71e0b7fc34c9ee2b3acfcae134a12"
+CONTEXT = int(os.environ.get("NANBEIGE_CONTEXT", "65536"))
+KV_DTYPE = os.environ.get("NANBEIGE_KV_DTYPE", "auto")
+GPU_UTIL = os.environ.get("NANBEIGE_GPU_UTIL", "0.92")
+VLLM_VERSION = os.environ.get("NANBEIGE_VLLM_VERSION", "0.35.0")
+THINKING = os.environ.get("NANBEIGE_THINKING", "1") != "0"
+
+COMMAND = (
+    f"vllm serve {MODEL} --revision {REVISION} --trust-remote-code "
+    f"--max-model-len {CONTEXT} --kv-cache-dtype {KV_DTYPE} --gpu-memory-utilization {GPU_UTIL} "
+    "--max-num-seqs 8 --reasoning-parser qwen3 --enable-auto-tool-choice --tool-call-parser qwen3_coder"
+)
+if not THINKING:
+    COMMAND += """ --default-chat-template-kwargs '{"enable_thinking": false}'"""
+if os.environ.get("NANBEIGE_EXTRA_ARGS"):
+    COMMAND += " " + os.environ["NANBEIGE_EXTRA_ARGS"]
+
+SLUG = os.environ.get("NANBEIGE_SLUG", "nanbeige43-3b" if THINKING else "nanbeige43-3b-fast")
+
+mgmt = ManagementClient.from_env()
+spec = WorkloadSpec(
+    name="Nanbeige4.3-3B (BF16, vLLM)" + ("" if THINKING else ", fast"),
+    slug=SLUG,
+    model=MODEL,
+    backend=Backend.VLLM,
+    command=COMMAND,
+    vllm_version=VLLM_VERSION,
+    task_type="text2text",
+    # Pin to your NVIDIA worker (24 GB). Never hard-code the id.
+    worker_id=os.environ["IK_WORKER_ID"],
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is an OpenAI chat request to `POST {base}/endpoint/{project}/nanbeige43-3b/v1/chat/completions` with the `ik_live_` key (tools as OpenAI `tools`), or `DataClient.from_env().endpoint("nanbeige43-3b").generate_text(...)` from the SDK. The answer comes in `choices[0].message.content`, the thinking in `reasoning_content` and tool calls in `tool_calls`. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/nanbeige43-3b-looped-agent-vllm-private-nvidia/README.md#what-it-does) has the full request.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-13, BF16 weights with vLLM 0.35.0, through the endpoint unless the row says otherwise. The agent test is the example's service desk: four tools (find the laptop, check the warranty, check loaner stock, open a ticket) with canned results and 10 checks on each run.
+
+| What | RTX 3090 24 GB (real) | RTX 2000 Ada 16 GB (real) |
+| --- | --- | --- |
+| First `ensure()` to ready | 1,016.6 s (about 13 min of pip install of vLLM 0.35.0 and torch, 219 s of vLLM start) | same install; the first start failed by 30 MB of KV cache and the worker retried it by itself |
+| Ready with vLLM already installed | 99.6 to 100.1 s | not measured |
+| Window / KV cache | 65,536; 12.83 GiB = 75,776 tokens | 32,768; 34,304 tokens |
+| Peak GPU memory | 21,818 MiB | 14,488 MiB of 16,380 |
+| Decode, one request | 48.7 to 49.2 tok/s | 15.2 tok/s (70 W card) |
+| Four requests at once (`max_in_flight` 8) | 193 tok/s together, 10.6 s for 4 x 512 tokens | not measured |
+| Agent, thinking | all 10 checks in 16 of 17 runs (all settings); 36.6 to 46.8 s through the endpoint | 2 of 2 right, 106 to 118 s |
+| Agent, fast mode (`NANBEIGE_THINKING=0`) | 12 to 18 s; ticket opened in 9 of 11 runs, loaner linked in 3 of 11 | not measured |
+| Handbook with 3 policies hidden at 4K / 32K / 60K tokens | 3 of 3 at every size; first token 1.6 / 19.1 / 50.2 s | 3 of 3 at 4K and 32K; first token 2.1 / 30.0 s |
+
+Smaller settings, all measured on the RTX 3090 (emulated with `--gpu-memory-utilization`, or the memory llama.cpp used on it):
+
+| Setting | Peak GPU memory | Speed | Answers |
+| --- | --- | --- | --- |
+| vLLM BF16, FP8 KV, 131,072 window (real 24 GB) | 21,794 MiB | 49 tok/s; 120K prompt: first token 159.9 s, then 29.3 tok/s | right, 3 of 3 at 120K |
+| 16 GB cap: vLLM BF16, util 0.62, 32,768 window | 14,514 MiB | 49 tok/s | right |
+| 12 GB cap: vLLM BF16, FP8 KV, util 0.47, 16,384 window | 10,944 MiB | 49 tok/s | right |
+| Official Q4_K_M GGUF, llama.cpp b13171, 16,384 window | 3,786 MiB | 107 tok/s | agent 7 of 8 fully right (loaner not linked once) |
+| Official Q6_K GGUF, llama.cpp b13171, 16,384 window | 4,774 MiB | 99 tok/s | agent 1 of 2 fully right (loaner not linked once) |
+
+- With thinking, the one failing agent run used all four tools but left the loaner laptop off the ticket.
+- Fast mode skips steps: once it stopped to ask before opening the ticket, and once it told the employee a ticket was open without creating it. Use thinking for actions.
+- Prefill is slow for a 3B model because of the 44 layer passes: about 1,200 prompt tokens per second at 60K and 750 at 120K on the RTX 3090. A repeated 60K prefix, cached by vLLM, gave the first token in 7.3 s.
+- The GGUF rows use the `llamacpp` backend, not this example. No real 8 or 12 GB card was in stock.
+
+## Troubleshooting
+
+- **`ValueError: To serve at least one request with the model's max seq len ...` at start.** The KV cache does not fit the window. Lower `--max-model-len` (`NANBEIGE_CONTEXT`), use `--kv-cache-dtype fp8` (`NANBEIGE_KV_DTYPE=fp8`) or raise `--gpu-memory-utilization` a little. The error prints the largest length that fits.
+- **On a 16 GB card the first start fails, then the workload comes up.** 32,768 tokens is at the edge: one start was 30 MB short of KV cache. `wait_until_ready` gave up with "bootstrap step failed" while the worker's retry succeeded a minute later. Use `NANBEIGE_CONTEXT=28672` or `NANBEIGE_KV_DTYPE=fp8` for margin.
+- **The model keeps thinking when you ask for fast mode.** A per-request `chat_template_kwargs: {"enable_thinking": false}` did not reach vLLM through the InferenceKey endpoint in our test (it works calling vLLM directly). Use `NANBEIGE_THINKING=0`, which sets `--default-chat-template-kwargs` on a second workload.
+- **Parallel requests are served one after the other.** The assignment starts at `max_in_flight` 1: four requests gave 46 tok/s together until it was raised to 8 (193 tok/s). `main.py` raises it; `max_in_flight=8: HTTP 403` means the SDK token lacks `assignment:write`.
+- **The first deploy takes about 17 minutes.** The worker pip-installs vLLM 0.35.0 and torch (about 13 minutes on our host). Later starts on the same worker take about 100 s.
+- **403 `endpoint_forbidden`.** Add `<project>/nanbeige43-3b` (or `<project>/*`) to the API key's allowed endpoints.
+- **Answers start with Chinese context.** Without a system prompt the chat template inserts a default one in Chinese. Always pass your own.
+
+## FAQ
+
+**How much GPU memory does Nanbeige4.3-3B need?** With vLLM in BF16 and a 65,536-token window the peak was 21,818 MiB on a real RTX 3090, with vLLM set to take 0.92 of the card. On a real 16 GB RTX 2000 Ada with a 32,768-token window it was 14,488 MiB. The KV cache is the large part: 176 KiB per token in BF16.
+
+**Does Nanbeige4.3-3B run on a 12 GB or 8 GB card?** We did not test a real 12 or 8 GB card. On the 24 GB card, a 12 GB-class vLLM setting (FP8 KV, 16,384 tokens) used 10,944 MiB with right answers, and the authors' Q4_K_M GGUF on llama.cpp used 3,786 MiB at 107 tok/s.
+
+**Can I use Nanbeige4.3-3B commercially?** The model is released under Apache-2.0 and the weights are not gated.
+
+**Does it work with the OpenAI API?** Yes. vLLM serves `/v1/chat/completions`; with `--reasoning-parser qwen3` the thinking comes back apart from the answer, and with `--enable-auto-tool-choice --tool-call-parser qwen3_coder` tool calls come back as OpenAI `tool_calls`.
+
+## Read more
+
+<LinkCard title="Full write-up: Nanbeige4.3-3B as an agent on a small GPU" href="https://inferencekey.com/research/nanbeige-3b-looped-agent-small-gpu" description="The service-desk agent test, thinking against fast mode, the long handbook and the GPU ladder." />
+<LinkCard title="The example on GitHub" href="https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/nanbeige43-3b-looped-agent-vllm-private-nvidia" description="main.py, the agent loop and every number we measured." />
+<LinkCard title="Nanbeige4.3-3B on Hugging Face" href="https://huggingface.co/Nanbeige/Nanbeige4.3-3B" description="The authors' model card, weights and licence." />
+<LinkCard title="Nanbeige4.3-3B GGUF" href="https://huggingface.co/Nanbeige/Nanbeige4.3-3B-GGUF" description="The authors' official quants for llama.cpp, for cards under 16 GB." />
