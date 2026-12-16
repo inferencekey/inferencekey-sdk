@@ -70,9 +70,9 @@ Other configurations on the RTX A5000, same 60 s English song and seed:
 | --- | --- | --- | --- | --- |
 | BF16 language model (`ACEMUSIC_IK_PRECISION=bf16`, what the program picks on 24 GB) | 157 s | 19.6 s | 30.6 s (2.0x) | 15.2 GB |
 | INT8 (this example's default) | 51 s (compile cache warm) | 16.3 s | 25.6 s (2.3x) | 14.6 GB |
-| INT8 + the DSpark draft model (`acemusic setup --with-drafter`) | 181 s | 17.1 s | 24.5 s (2.4x); music tokens 144 tok/s instead of 98 | not measured apart |
+| INT8 + the DSpark draft model (`acemusic setup --with-drafter`) | 181 s | 17.1 s | 24.5 s (2.4x); music tokens 144 tok/s instead of 98 | 16.1 GB |
 | The program's 8 GB configuration (`ACEMUSIC_SIMULATE_VRAM_GIB=8`: INT4, low VRAM, split vocabulary) | 169 s | **11.9 s** | 23.1 s (2.6x) | **6.0 GB** |
-| The program's 12 GB configuration (INT8, low VRAM) | 61 s | 14.3 s | 26.6 s (2.2x) | not measured apart |
+| The program's 12 GB configuration (INT8, low VRAM) | 61 s | 14.3 s | 26.6 s (2.2x) | 8.0 GB |
 
 The draft model makes the language model about 1.5x faster, but on this card
 the DiT and the decoder set the pace of a streamed song, so the whole song is
