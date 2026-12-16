@@ -38,6 +38,8 @@ video editor) does not.
   (environment, 8.7 GB of weights with the INT8 language model, songs).
 - Backend: custom (`ace-music-v1-flash`, task `text2audio`)   Policy: `fixed`
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy ACE Music V1 Flash](https://docs.inferencekey.com/en/deploy/ace-music-v1-flash/).
+
 ## What we measured (2026-12-16)
 Defaults of the authors' service unless noted (score first, 16 DiT steps,
 streamed). Same prompts and seeds on both cards. "Song written" is from the

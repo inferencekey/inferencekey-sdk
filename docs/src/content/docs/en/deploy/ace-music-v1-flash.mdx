@@ -1,0 +1,205 @@
+---
+title: How to deploy ACE Music V1 Flash
+description: "Deploy ACE Music V1 Flash, whole songs with vocals, on one NVIDIA GPU (8 GB and up): self-hosted or on InferenceKey. Tested on RTX A5000 and RTX 3070."
+sidebar:
+  label: ACE Music V1 Flash (songs)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**ACE Music V1 Flash** by ACE Music (TimeDomain, Inc.) is the open, local edition of ACE Music v1: it writes **whole songs from a description and optional lyrics**, up to 10 minutes of 48 kHz stereo, sung in 30 languages or instrumental. Three models run in a chain: a looped language model (Qwen3.5 2B whose 8 middle layers run twice per token) writes a plan, an optional score in ABC notation and 25 music tokens per second; a 2B DiT and a convolutional decoder turn the tokens into audio, one 30.72 s window at a time, while the song is still being written. The weights are under the ACE Music v1 Flash Community License and the authors' `acemusic` program is Apache-2.0. This guide runs that program inside a custom backend on one NVIDIA GPU in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-16 on a real RTX A5000 24 GB and on a real RTX 3070 8 GB.
+
+<Aside type="caution">
+Read the [licence](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE) before you ship anything. A product that uses the model must show "ACE Music" linked to https://acemusic.ai. Commercial use is allowed, but above USD 500,000 of annual revenue you must tell the authors, and **offering music generation itself as a service** (an API, an app built mainly to make music from prompts) needs a separate written licence from them. Music made inside a product whose main purpose is something else (a game, a video editor) does not.
+</Aside>
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU. The smallest that worked was a real **RTX 3070 8 GB** with the INT4 language model (5,899 MiB peak on the card). The example's default, INT8, ran on a real RTX A5000 24 GB (14,626 MiB on the card while serving, most of it vLLM's reserved share). Not tried: 6 GB or less, AMD, Apple. |
+| **Driver** | NVIDIA driver 580 or newer (the program's environment uses CUDA 13 wheels). |
+| **OS** | Linux x86_64: the backend downloads the authors' prebuilt `acemusic-linux-x86_64` program (release v0.2.2) and checks its SHA-256. |
+| **Disk** | About 20 GB free: the program's environment (managed Python 3.13, torch and vLLM, about 9 GB), 8.7 GB of weights with the INT8 language model, and the songs. |
+| **Python** | 3.10 to 3.13 for the backend (it only needs the SDK and `huggingface_hub`); Python 3.9 or newer for the client scripts. |
+| **Network** | Outbound access to GitHub (the program), PyPI and the PyTorch index (the environment) and Hugging Face (the weights). |
+| **Inputs** | A description of the song and, optionally, lyrics with section tags such as `[Verse]`. Empty lyrics give an instrumental. |
+| **Licence** | ACE Music v1 Flash Community License (weights), Apache-2.0 (program). See the note above. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/ace-music-v1-flash-songs-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/ace-music-v1-flash-songs-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ace-music-v1-flash-songs-custom-backend-private-nvidia/backend.py) | The custom backend: installs the pinned `acemusic` program, runs `acemusic setup` while it downloads the weights, starts `acemusic serve` on a loopback port and forwards each song request to it. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ace-music-v1-flash-songs-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, `huggingface_hub[hf_xet]`). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ace-music-v1-flash-songs-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, asks for an English song, a Spanish song and an instrumental, and writes the MP3 files to `outputs/`. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ace-music-v1-flash-songs-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ace-music-v1-flash-songs-custom-backend-private-nvidia/.env.example) | The settings `main.py` and `publish.py` read, placeholders only. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ace-music-v1-flash-songs-custom-backend-private-nvidia/.gitignore) | Keeps `.env`, `outputs/` and `dist/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ace-music-v1-flash-songs-custom-backend-private-nvidia/README.md) | The licence and attribution, the full request format, every number we measured and the troubleshooting notes. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/ace-music-v1-flash-songs-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment and install the backend's dependencies (the SDK is the `inferencekey` line; see [Custom backends](/en/guides/custom-backends/) for how to install it today):
+
+   ```bash
+   python -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start downloads the `acemusic` program, builds its Python environment with `acemusic setup`, downloads the weights from Hugging Face (revision `24af681c`) and loads the language model (vLLM compiles it), all under `~/.cache/acemusic-backend` (`ACEMUSIC_IK_CACHE_DIR` moves it). On an 8 to 10 GB card set `ACEMUSIC_IK_PRECISION=int4` first; the other memory switches are chosen by the program from the card.
+
+   ```bash
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:AceMusicFlashBackend
+   ```
+
+3. Wait until it is ready, then ask for one song. `input` is the description; lyrics, duration, seed and language ride next to it:
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # 200 once setup() has finished
+
+   cat > request.json <<'EOF'
+   {"id": "song-1", "input": {
+     "input": "Upbeat indie rock, bright female vocal, jangly guitars, 128 BPM",
+     "lyrics": "[Verse]\nWindows down on the coastal road\n\n[Chorus]\nDrive on, drive on",
+     "duration": 60, "seed": 7, "language": "en", "response_format": "mp3"}}
+   EOF
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" --data-binary @request.json > reply.json
+   ```
+
+4. `reply.json` holds `output.audio_b64` (the song, MP3 at 48 kHz stereo by default; `wav` and `flac` also work), `output.plan` (BPM, key, language and the description the model wrote), `output.score` (the ABC score when `abc` is on), `output.timings` (`first_audio_s`, `generate_s`, `x_realtime`, tokens per stage) and `output.gpu_used_mib`. To save the song:
+
+   ```bash
+   python -c "import base64, json; open('song.mp3', 'wb').write(base64.b64decode(json.load(open('reply.json'))['output']['audio_b64']))"
+   ```
+
+</Steps>
+
+<Aside type="note">
+We checked this path on 2026-12-16 on the real RTX A5000 24 GB of the deploy test, with the SDK's `python -m inferencekey.backend.serve` (the worker's own runtime) and this exact `backend.py`: `/healthz` answered `{"status": "ok"}` and `/process` returned a valid 10 s instrumental MP3 in 15.56 s. The request was a short instrumental, not the 60 s song shown above; the song numbers below come from the same backend running on InferenceKey workers. The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered NVIDIA worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`), a data-plane key (`ik_live_`), your project slug and your worker id. See [Tokens](/en/quickstart/tokens/). On an 8 to 10 GB card add `ACEMUSIC_IK_PRECISION=int4`.
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Publish the backend once (or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, writes three MP3 files to `outputs/` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug; the precision reaches the backend through `config.env`:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("ACEMUSIC_WORKLOAD_SLUG", "ace-music-flash")
+BACKEND_SLUG = os.environ.get("ACEMUSIC_BACKEND_SLUG", "ace-music-v1-flash")
+
+mgmt = ManagementClient.from_env()
+precision = os.environ.get("ACEMUSIC_IK_PRECISION", "int8")
+env = {"ACEMUSIC_IK_PRECISION": precision}
+spec = WorkloadSpec(
+    name="ACE Music V1 Flash songs",
+    slug=SLUG,
+    model="ACE-Music/ACE-Music-V1-Flash",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    task_type="text2audio",
+    worker_id=os.environ["IK_WORKER_ID"],
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+    # The first start installs the acemusic environment (torch + vLLM) and downloads about 9.3 GB.
+    config={"ready_timeout_secs": 2400, "request_timeout_secs": 600, "env": env},
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A song is a request to the OpenAI speech route, `POST {base}/endpoint/{project}/ace-music-flash/v1/audio/speech` with the `ik_live_` key (on by default for a `text2audio` workload): `input` is the description, the other fields ride next to it and the answer is the audio file. The chat route returns the backend's JSON with the plan and the timings instead. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ace-music-v1-flash-songs-custom-backend-private-nvidia/README.md#the-request) has the full format.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-16, real cards, the same prompts and seeds on both. "Written" is from the request reaching the service to the last audio sample; the round trip adds the file render (loudness to -16 LUFS and encode) and the transfer through the endpoint.
+
+| What | RTX A5000 24 GB, INT8 (real) | RTX 3070 8 GB, INT4 (real) |
+| --- | --- | --- |
+| Ready after `ensure()`, fresh worker | 250.1 s (environment 23.6 s and weights 13.0 s in parallel, service 224.4 s with 165.1 s of language model load) | 414.6 s (environment 230.5 s, weights 88.8 s, service 180.1 s) |
+| Ready again, environment, weights and compile cache on disk | 52.1 s | not tried |
+| 60 s English song with lyrics | first audio 16.3 s, written in **25.2 s** (2.35x real time), 35.5 s round trip | first audio 16.4 s, written in **32.2 s** (1.85x), 40.7 s round trip |
+| 60 s Spanish song with lyrics | written in 24.3 s, 31.6 s round trip | first audio 17.3 s, written in 32.9 s, 39.0 s round trip |
+| 90 s songs (two of the authors' prompts) | first audio 19.4 to 19.7 s, written in 40.3 s (2.2x), 50.5 to 51.1 s round trip | first audio 18.5 to 18.6 s, written in 50.3 s (1.77x), 57.8 to 58.0 s round trip |
+| 180 s song | written in 87 s (2.07x), **not delivered** (see Troubleshooting) | not tried |
+| Peak on the card | 14,626 MiB serving (vLLM reserves 0.6 of the card) | **5,899 MiB** |
+| Lyrics heard by Whisper large-v3-turbo | English 40 of 42 words, Spanish 27 of 27 | English 40 of 42, Spanish 24 of 27 |
+
+Other settings on the RTX A5000, same 60 s English song and seed:
+
+| Setting | Peak on the card | Song written | Real or emulated |
+| --- | --- | --- | --- |
+| BF16 language model (what the program picks on 24 GB) | 15,191 MiB | 30.56 s (1.96x) | real |
+| INT8 + the DSpark draft model | 16,147 MiB | 24.52 s (2.41x) | real |
+| The program's 12 GB settings (`ACEMUSIC_SIMULATE_VRAM_GIB=12`) | 8,021 MiB | 26.59 s (2.23x) | emulated settings, not a memory cap |
+| The program's 8 GB settings (`ACEMUSIC_SIMULATE_VRAM_GIB=8`, INT4) | 5,995 MiB | 23.07 s (2.59x) | emulated settings, confirmed on the real RTX 3070 |
+
+- The same seed and configuration gave byte-identical MP3 files on two separate service starts.
+- The draft model made the language model about 1.47x faster but the whole song only 4 % faster on the A5000: the DiT and the decoder set the pace of a streamed song.
+- On the RTX 3070 the Spanish lyrics were a little less clear: "la ciudad" was heard as "las cildades" and one "Y" was dropped.
+- A 180 s song was written but never reached the client: the result was too big for the platform's message bus, and the client waited 300 s for a 504.
+
+## Troubleshooting
+
+- **504 `inference_timeout` on a long song.** The answer travels through the platform's message bus in one 8 MiB message, and the service's MP3 runs at about 320 kbit/s. A 180 s song (7.1 MB of MP3, 9.6 MB in the message) was refused and the client waited the full 300 s. The backend now refuses `duration` above 150 s up front (`ACEMUSIC_IK_MAX_SECONDS` changes it). WAV and FLAC are much larger: use them only for short clips. Self-hosted with Option 1 there is no message bus in between.
+- **`acemusic setup failed`.** The machine needs outbound access to GitHub, PyPI, the PyTorch index and Hugging Face. The log is in `~/.cache/acemusic-backend/logs/setup-*.log`.
+- **Readiness stuck or `failed`.** Read `~/.cache/acemusic-backend/logs/serve-*.log`: its first lines say which configuration the program chose for the card.
+- **The first start takes minutes.** vLLM compiles and loads the language model: 165.1 s on the A5000 and 129.1 s on the 3070. On a slow host the environment install alone took 230.5 s (23.6 s on the faster one). A restart with everything on disk was ready in 52.1 s.
+- **14.6 GB "used" on a 24 GB card.** That is mostly vLLM's reserved share (0.6 of the card), not what the model needs: the 8 GB settings used about 6 GB.
+
+## FAQ
+
+**How much GPU memory does ACE Music V1 Flash need?** In our runs the peak was 5,899 MiB on a real RTX 3070 8 GB with the INT4 language model, and 14,626 MiB on a 24 GB RTX A5000 with INT8, most of which is vLLM's reserved share.
+
+**Does ACE Music V1 Flash run on an 8 GB card?** Yes: on a real RTX 3070 8 GB with `ACEMUSIC_IK_PRECISION=int4` it wrote a 60 s song in 32.2 s, about 1.3x slower than the A5000 with INT8. We did not try 6 GB or smaller cards.
+
+**Can I use ACE Music V1 Flash commercially?** The licence allows commercial use with the "ACE Music" attribution link, with a notice to the authors above USD 500,000 of annual revenue. Offering music generation itself as a service needs a separate written licence; music made inside a game or another product with a different main purpose does not. Read the licence on the model card.
+
+**Does it work with the OpenAI API?** On InferenceKey a `text2audio` workload exposes the OpenAI speech route, `/v1/audio/speech`: `input` is the description and the answer is the audio file. The extra fields (`lyrics`, `duration`, `seed`, `language`) ride next to `input`.
+
+## Read more
+
+<LinkCard title="Full write-up: ACE Music V1 Flash writes a one-minute song in 25 seconds on 24 GB" href="https://inferencekey.com/research/ace-music-flash-songs-one-gpu" description="The songs, the lyrics check, the 8 GB card and what went wrong." />
+<LinkCard title="Video: can an open model write your game's songs?" href="https://youtu.be/6FVNwfF_H-Y" description="The songs played in full, with the numbers on screen." />
+<LinkCard title="ACE Music V1 Flash on Hugging Face" href="https://huggingface.co/ACE-Music/ACE-Music-V1-Flash" description="The authors' model card, weights and licence." />
