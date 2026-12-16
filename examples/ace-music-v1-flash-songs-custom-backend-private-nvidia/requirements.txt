@@ -1,0 +1,14 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker with uv into the
+# backend's own venv). The client side (main.py) only needs the local SDK build
+# and `requests`, see README.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The backend is a thin client of the authors' `acemusic` service. The service
+# brings its own Python environment (managed Python 3.13, torch and vLLM from the
+# authors' lock file), which `acemusic setup` prepares with uv in setup().
+# CUDA 13 wheels: the GPU needs an NVIDIA driver for CUDA 13.0 or newer (580+).
+
+# Weights download (about 9.3 GB with the INT8 language model); hf_xet makes it parallel.
+huggingface_hub[hf_xet]
