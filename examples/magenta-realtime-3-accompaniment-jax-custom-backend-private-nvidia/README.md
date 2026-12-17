@@ -48,8 +48,8 @@ it under 40 ms.
 | Settings | defaults | `MRT3_IK_KERNEL_DTYPE=bfloat16`, `MRT3_IK_MAX_SECONDS=20` |
 | Ready after `ensure()`, fresh worker | **363 s**: venv with JAX for CUDA 168 s, then the backend 195 s (download 90 s, model load and compile 73 s, warm-up 31 s) | 212 s (download 16 s, load and compile 44 s, warm-up 11 s) |
 | Ready again, venv and weights on disk | 98 s | **55 s** |
-| Bass for the 19.2 s track | 17.4 s on the GPU; per frame **36.2 ms median**, 38.9 ms p95, 13 of 479 frames over 40 ms; 23.4 s round trip | 17.0 s; per frame **35.1 ms median**, 35.3 ms p95, **0 frames over 40 ms**; 21.8 s round trip |
-| Drums for the same track (5 runs on the 3090) | per frame 35.8 to 36.9 ms median, 37.9 to 40.7 ms p95, 5 to 42 frames over 40 ms; 22.5 to 32.6 s round trip | per frame 35.1 ms median, 35.2 ms p95, 0 over 40 ms; 20.6 s round trip (a later direct run: 2 frames at 40.3 ms) |
+| Bass for the 19.2 s track | 17.4 s on the GPU; per frame **36.2 ms median**, 38.9 ms p95, 13 of 479 frames over 40 ms; 23.4 s round trip | 17.0 s; per frame **35.0 ms median**, 35.3 ms p95, **0 frames over 40 ms**; 21.8 s round trip |
+| Drums for the same track (5 runs on the 3090) | per frame 35.8 to 36.9 ms median, 37.9 to 40.7 ms p95, 5 to 42 frames over 40 ms; 22.5 to 32.6 s round trip | per frame 35.0 ms median, 35.2 ms p95, 0 over 40 ms; 20.6 s round trip (a later direct run of backend.py: 2 frames just over 40 ms, slowest 40.3 ms) |
 | Peak GPU memory (JAX) | 12.2 GB (16.3 GB on the card: JAX keeps freed memory) | **5.7 GB** (6.0 GB on the card) |
 
 Other parts on the RTX 3090, same track: bass+drums 36.2 ms median per frame
