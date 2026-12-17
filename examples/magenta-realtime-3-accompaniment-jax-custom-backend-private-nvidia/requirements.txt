@@ -1,0 +1,21 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker with uv into the
+# backend's own venv, Python 3.12 or 3.13). The client side (main.py) only needs
+# the local SDK build, `requests`, `numpy` and `soundfile`, see README.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The authors' library (github.com/magenta/magenta-realtime, Apache-2.0): the
+# 2.3B model, its checkpoint loader, the conditioning builder, the compiled
+# streaming step, SpectroStream (JAX) and MusicCoCa (TFLite on the CPU).
+magenta-rt[jax]==3.0.0
+
+# JAX for NVIDIA GPUs. CUDA 13 wheels need an NVIDIA driver 580 or newer; on an
+# older driver use "jax[cuda12]==0.12.1" instead.
+jax[cuda13]==0.12.1
+
+# Weights download (about 10.8 GB of the 13.7 GB repo: the MLX exports are
+# skipped); hf_xet makes it parallel.
+huggingface_hub[hf_xet]
+numpy
+soundfile
