@@ -35,6 +35,8 @@ the rights of others; Google claims no rights in the outputs.
   (JAX for CUDA, 10.8 GB of weights).
 - Backend: custom (`magenta-realtime-3`, task `text2audio`)   Policy: `fixed`
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy Magenta RealTime 3](https://docs.inferencekey.com/en/deploy/magenta-realtime-3/).
+
 ## What we measured (2026-12-17)
 Same input on every run: `inputs/guitar-100bpm.flac`, a synthetic guitar
 strumming Am-F-C-G at 100 BPM for 19.2 s (480 frames), written by

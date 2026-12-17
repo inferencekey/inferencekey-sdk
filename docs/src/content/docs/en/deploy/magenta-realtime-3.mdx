@@ -1,0 +1,202 @@
+---
+title: How to deploy Magenta RealTime 3
+description: "Deploy Magenta RealTime 3 live accompaniment on one NVIDIA GPU (8 GB and up): self-hosted or on InferenceKey. Tested on RTX 3090 and RTX 3070."
+sidebar:
+  label: Magenta RealTime 3 (accompaniment)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Magenta RealTime 3** by Google DeepMind (weights CC-BY-4.0, code Apache-2.0) is an open **audio-to-audio accompaniment** model: it listens to a track and, for every 40 ms frame of input, writes one 40 ms frame of accompaniment (48 kHz stereo) in the role you pick (bass, drums, other, or a mix of them) and the style you describe in words. It is trained to play 8 frames (320 ms) ahead of what it hears. Three models work together: SpectroStream (audio codec), MusicCoCa (style text to tokens) and a 2.3B streaming encoder-decoder transformer. This guide runs the authors' `magenta-rt` library on its JAX path inside a custom backend on one NVIDIA GPU, in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-17 on a real RTX 3090 24 GB and on a real RTX 3070 8 GB.
+
+<Aside type="caution">
+NVIDIA is not the authors' live path. Their real-time engine and their audio-to-audio class are MLX and C++ for Apple Silicon; for NVIDIA they ship the JAX library, whose `generate()` takes no input track. The backend in this example adds that loop on top of their code (same model, checkpoint loader, conditioning builder and compiled step). Each request is one recorded clip, fed to the model frame by frame, with the time of every frame reported: it is not a live microphone-in, headphones-out loop.
+</Aside>
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU with 8 GB or more. It ran on a real RTX 3090 24 GB (float32 weights, 12.2 GB peak) and on a real RTX 3070 8 GB (bfloat16 weights and requests of up to 20 s, 5.7 GB peak). Under emulated caps on the 3090, float32 ran out of memory at 12 GB and bfloat16 ran out of memory at 6 GB. On the real RTX 3070 with requests of up to 60 s, compiling the input encoder ran out of memory. |
+| **Driver** | NVIDIA driver 580 or newer for the CUDA 13 wheels (`jax[cuda13]==0.12.1`); on an older driver use `jax[cuda12]` in `requirements.txt`. |
+| **Disk** | About 25 GB free: JAX for CUDA and 10.8 GB of weights (of the 13.7 GB repo; the MLX exports are skipped). |
+| **Python** | 3.12 or 3.13 for the backend (`magenta-rt[jax]==3.0.0`); 3.9 or newer for the client scripts. |
+| **Input** | A track as WAV, FLAC, OGG or MP3, up to 60 s per request (20 s on 8 GB cards). Send FLAC or MP3 to InferenceKey, not WAV (see Troubleshooting). |
+| **Licence** | Weights CC-BY-4.0 and code Apache-2.0: commercial use is allowed with attribution ("Magenta RealTime 3 by Google DeepMind"). The authors ask you not to generate content that infringes the rights of others; Google claims no rights in the outputs. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/magenta-realtime-3-accompaniment-jax-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/magenta-realtime-3-accompaniment-jax-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/magenta-realtime-3-accompaniment-jax-custom-backend-private-nvidia/backend.py) | The custom backend: downloads the weights, loads and compiles the model, encodes the input track and feeds it frame by frame, returns the part and a mix. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/magenta-realtime-3-accompaniment-jax-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, `magenta-rt[jax]==3.0.0`, `jax[cuda13]==0.12.1`, ...). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/magenta-realtime-3-accompaniment-jax-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, asks for a bass and a drum part and saves them as MP3. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/magenta-realtime-3-accompaniment-jax-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`make_input.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/magenta-realtime-3-accompaniment-jax-custom-backend-private-nvidia/make_input.py) | Writes the test track: a synthetic guitar strumming Am-F-C-G at 100 BPM for 19.2 s, nothing recorded. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/magenta-realtime-3-accompaniment-jax-custom-backend-private-nvidia/.env.example) | The settings to fill in for Option 2, with placeholders. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/magenta-realtime-3-accompaniment-jax-custom-backend-private-nvidia/README.md) | The full request format, every option and every number we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/magenta-realtime-3-accompaniment-jax-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment with Python 3.12 or 3.13 and install the backend's dependencies (the SDK is the `inferencekey` line; see [Custom backends](/en/guides/custom-backends/) for how to install it today):
+
+   ```bash
+   python3.12 -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start downloads 10.8 GB of weights to `~/.cache/magenta-rt3-backend` (`MRT3_IK_CACHE_DIR` moves it), loads the model and compiles it. On an 8 GB card set the two variables shown; on a 24 GB card leave them out (float32, up to 60 s per request):
+
+   ```bash
+   MRT3_IK_KERNEL_DTYPE=bfloat16 MRT3_IK_MAX_SECONDS=20 \
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:MagentaRT3Backend
+   ```
+
+3. Wait until it is ready, write the test track and ask for a drum part. `prompt` is the style, `role` the part:
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # {"status": "ok"} once setup() has finished
+
+   python make_input.py                     # inputs/guitar-100bpm.flac, 19.2 s
+
+   python - <<'EOF' > request.json
+   import base64, json
+   b64 = base64.b64encode(open("inputs/guitar-100bpm.flac", "rb").read()).decode()
+   print(json.dumps({"id": "1", "input": {
+       "audio_b64": b64,
+       "prompt": "acoustic drum kit, pop rock",
+       "role": "drums", "audio_format": "flac"}}))
+   EOF
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" --data-binary @request.json > reply.json
+   ```
+
+4. `reply.json` holds `output.audio_b64` (the part alone, 48 kHz stereo), `output.mix_b64` (your track plus the part 8 frames, 320 ms, later, as the model intends), `output.timings` (GPU time, time per 40 ms frame with median, p95, p99, slowest and frames over 40 ms), `output.jax_peak_mib` and `output.attribution`. Roles: `bass`, `drums`, `other`, `bass+drums`, `bass+other`, `drums+other`, `bass+drums+other`, or empty to let the model decide.
+
+</Steps>
+
+<Aside type="note">
+We checked this path on 2026-12-17 on the real RTX 3070 8 GB of the deploy test, with the SDK's `python -m inferencekey.backend.serve` (the worker's own runtime), this exact `backend.py`, `MRT3_IK_KERNEL_DTYPE=bfloat16` and `MRT3_IK_MAX_SECONDS=20`: `/healthz` answered `{"status": "ok"}` after 56 s and `/process` returned a valid FLAC drum part for the 19.2 s track in 18.54 s (17.02 s on the GPU, 35.06 ms median per frame, 2 frames just over 40 ms, slowest 40.29 ms). The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered NVIDIA worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`), a data-plane key (`ik_live_`), your project slug and your worker id. See [Tokens](/en/quickstart/tokens/). For an 8 GB card add `MRT3_IK_KERNEL_DTYPE=bfloat16` and `MRT3_IK_MAX_SECONDS=20`. Then install the client side:
+
+   ```bash
+   cp .env.example .env   # fill in tokens, project, IK_WORKER_ID
+   pip install -e ../../bindings/python requests numpy soundfile
+   ```
+
+2. Publish the backend once (it needs `INFERENCEKEY_TENANT_ID` and `INFERENCEKEY_USER_TOKEN`; or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, turns on the workload's `chat` route, writes a bass and a drum part (alone and mixed with the track) to `outputs/` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py                 # writes inputs/guitar-100bpm.flac if missing
+   python main.py my-take.flac    # your own track
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug; the memory settings reach the backend through `config.env`:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("MRT3_WORKLOAD_SLUG", "magenta-rt3")
+BACKEND_SLUG = os.environ.get("MRT3_BACKEND_SLUG", "magenta-realtime-3")
+
+mgmt = ManagementClient.from_env()
+env = {}
+for extra in ("MRT3_IK_KERNEL_DTYPE", "MRT3_IK_GPU_MEMORY_FRACTION", "MRT3_IK_MAX_SECONDS"):
+    if os.environ.get(extra):
+        env[extra] = os.environ[extra]
+spec = WorkloadSpec(
+    name="Magenta RealTime 3 accompaniment",
+    slug=SLUG,
+    model="google/magenta-realtime-3",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    task_type="text2audio",
+    worker_id=os.environ["IK_WORKER_ID"],
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+    # The first start installs JAX for CUDA and downloads about 10.8 GB of weights.
+    config={"ready_timeout_secs": 2400, "request_timeout_secs": 900, "env": env},
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A part is an OpenAI-style chat request to `POST {base}/endpoint/{project}/magenta-rt3/v1/chat/completions` with the `ik_live_` key: the track goes as an `input_audio` part (FLAC), the style as a text part, and `role`, `audio_format` and `mix` in `extra_body`. The answer's message content is the backend's JSON (`audio_b64`, `mix_b64`, `timings`, `jax_peak_mib`, `attribution`). The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/magenta-realtime-3-accompaniment-jax-custom-backend-private-nvidia/README.md#the-request) has the full format and every option.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-17, the same 19.2 s synthetic guitar track (480 frames) on every run, the authors' recommended sampling. "Per frame" is the time of one model step, waited for frame by frame as a live loop would: a live setup needs it under 40 ms.
+
+| | RTX 3090 24 GB, float32 (real) | RTX 3070 8 GB, bfloat16, 20 s max (real) |
+| --- | --- | --- |
+| Ready after `ensure()`, fresh worker | 363.2 s (JAX venv 168 s, then download 90.2 s, load and compile 72.9 s, warm-up 31.4 s) | 212.0 s (download 15.8 s, load and compile 44.0 s, warm-up 10.7 s) |
+| Ready again, venv and weights on disk | 97.7 s | 55.0 s |
+| Bass part, per frame median / p95 | 36.23 / 38.92 ms, 13 of 479 frames over 40 ms | 35.02 / 35.28 ms, 0 frames over 40 ms |
+| Drums, per frame median / p95 | 35.8 to 36.9 / 37.9 to 40.7 ms over five runs, 5 to 42 frames over 40 ms | 34.95 / 35.21 ms, 0 frames over 40 ms |
+| GPU time for the 19.2 s track (bass) | 17.42 s | 16.95 s |
+| Round trip through the endpoint | 23.4 s (bass, warm); drums 22.5 to 32.6 s | 21.8 s (bass); 20.6 s (drums) |
+| Peak memory (JAX) | 12,448 MiB (16,708 MiB on the card: JAX keeps freed memory) | 5,865 MiB (6,103 MiB on the card) |
+
+Memory ladder on the RTX 3090 (smaller cards emulated with `MRT3_IK_GPU_MEMORY_FRACTION`): bfloat16 uncapped 7,249 MiB peak and 34.05 ms median; bfloat16 under a 12 GB cap and an 8 GB cap ran (33.6 to 34.0 ms median); float32 under a 12 GB cap and bfloat16 under a 6 GB cap ran out of memory.
+
+- Every part came back at the input's tempo (99.4 BPM estimated for input and output) and its onsets lined up best with the guitar's at a shift of 8 frames (320 ms), the anticipation the model is trained with. An 80 BPM drum part came back in double time and lined up best at 12 frames (480 ms).
+- The bass's strongest low note was a tone of the bar's chord in 6 of 8 bars (the root in 3; chance is about 2 of 8). These are measurements with librosa on the outputs, not a listening panel.
+- float32 is deterministic (the same request twice gave the same audio). bfloat16 plays different notes for the same request, with the same tempo, the same 8-frame alignment and 5 to 7 of 8 chord tones.
+- What went wrong: the 8 GB card needed two backend fixes (a 503 from an out-of-memory `concatenate` on the GPU, fixed by joining frames on the host, and the 60 s input encoder that did not compile in 8 GB), and a 19 s WAV request never reached the worker and returned no error for minutes.
+
+## Troubleshooting
+
+- **The request hangs with a large WAV.** A 19 s WAV (3.6 MB, 4.9 MB in base64) never reached the worker in our test and the client got no error for 3.5 minutes. The same track as FLAC (1.8 MB) went through every time: send FLAC or MP3.
+- **`RESOURCE_EXHAUSTED: Out of memory` while the workload starts.** Use `MRT3_IK_KERNEL_DTYPE=bfloat16` (about 7 GB instead of 12 GB); on 8 GB cards also `MRT3_IK_MAX_SECONDS=20`, because the input encoder is compiled once for the longest allowed clip and the 60 s compile does not fit.
+- **`the audio is N s; at most M s per request`.** Cut the track, or raise `MRT3_IK_MAX_SECONDS` on a bigger card.
+- **HTTP 503 or 404 on `/v1/chat/completions`.** The workload's `chat` route is off: turn it on in the dashboard's endpoint settings, or set `INFERENCEKEY_USER_TOKEN` in `.env` so `main.py` turns it on.
+- **Driver older than 580.** Replace `jax[cuda13]` with `jax[cuda12]` in `requirements.txt`, bump `VERSION` in `publish.py` and publish again.
+- **JAX warnings in the log.** `LocalDotProductSelfAttention produced output ... whose dtype does not match` and `ran out of memory trying to allocate 32.39GiB ... not a failure` during the warm-up are harmless.
+- **A few frames over 40 ms on the RTX 3090.** Between 5 and 42 of 479 frames went over 40 ms depending on the run (float32). The RTX 3070 with bfloat16 had none through the endpoint and 2 (40.3 ms slowest) in the direct check.
+
+## FAQ
+
+**How much GPU memory does Magenta RealTime 3 need?** In our runs 12.2 GB at peak with float32 weights and 5.7 GB on a real RTX 3070 8 GB with bfloat16 weights and requests of up to 20 s. An emulated 6 GB cap ran out of memory.
+
+**Does Magenta RealTime 3 run on an 8 GB card?** Yes: on a real RTX 3070 8 GB with `MRT3_IK_KERNEL_DTYPE=bfloat16` and `MRT3_IK_MAX_SECONDS=20` it took 35.0 ms median per 40 ms frame, with no frame over 40 ms through the endpoint. We did not try cards under 8 GB, 16 GB cards, 40-series or 50-series cards, or AMD.
+
+**Can I use Magenta RealTime 3 commercially?** The weights are CC-BY-4.0 and the code Apache-2.0, so commercial use is allowed with attribution ("Magenta RealTime 3 by Google DeepMind"). The authors ask you not to generate content that infringes the rights of others.
+
+**Can it play along live on NVIDIA?** Not in this example. The authors' live engine runs on Apple Silicon; here each request is one recorded clip. The time per frame we report (about 35 ms per 40 ms frame) is what a live loop on the same card would see, but playing live needs a loop on the machine with the GPU.
+
+## Read more
+
+<LinkCard title="Full write-up: Magenta RealTime 3 keeps up with live playing on an 8 GB NVIDIA card" href="https://inferencekey.com/research/magenta-realtime-3-live-accompaniment" description="The parts it played, the memory ladder, the 8 GB card and what went wrong." />
+<LinkCard title="Video: can an open model be your backing band?" href="https://youtu.be/9Sm0D_G8I_I" description="The authors' demo and our drum and bass parts played in full, with the numbers on screen." />
+<LinkCard title="Magenta RealTime 3 on Hugging Face" href="https://huggingface.co/google/magenta-realtime-3" description="The authors' model card, weights and licence." />
