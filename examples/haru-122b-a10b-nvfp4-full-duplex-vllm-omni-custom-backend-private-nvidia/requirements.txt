@@ -1,0 +1,19 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker with uv into the
+# backend's own venv). The client side (main.py) only needs the local SDK build
+# and `requests`, see README.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The backend is a thin client of the authors' local vLLM-Omni server. vLLM 0.32.0,
+# vLLM-Omni 0.32.0 and the authors' plugin (haru-speech-vllm 0.2.1) go into a
+# SEPARATE venv that setup() builds with uv, while the weights download.
+uv
+aiohttp
+pyyaml
+numpy
+scipy
+soundfile
+
+# Weights download (80 GB in 56 shards); hf_xet makes it parallel.
+huggingface_hub[hf_xet]

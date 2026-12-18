@@ -1,0 +1,19 @@
+# Requirements of the GGUF variant (backend_gguf.py): installed by the worker with
+# uv into the backend's own venv.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The authors' llama.cpp integration (github.com/higurashi-ai/Haru, haru_llama/),
+# with haru-speech (PyTorch, DuplexSession). setup() builds their patched
+# llama.cpp library with CUDA (needs git, a C++ compiler and nvcc on the image).
+haru-speech-llama==0.2.1
+haru-speech[triton]==0.2.1
+cmake
+
+# Weights download (52 GB for IQ2_S-IQ4_XS); hf_xet makes it parallel.
+huggingface_hub[hf_xet]
+numpy
+scipy
+soundfile
+aiohttp
