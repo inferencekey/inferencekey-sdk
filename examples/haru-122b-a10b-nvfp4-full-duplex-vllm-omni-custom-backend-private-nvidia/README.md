@@ -38,6 +38,9 @@ timing, how long each 133 ms frame took, and when the model started to talk
 after the caller's last word. It is not a live microphone stream: the platform
 has no WebSocket passthrough.
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy
+Haru-122B](https://docs.inferencekey.com/en/deploy/haru-122b/).
+
 ## What we measured (2026-12-18)
 
 Inputs: synthetic callers (English: Pocket TTS stock voice `anna`; Spanish: a

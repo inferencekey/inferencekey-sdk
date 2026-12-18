@@ -1,0 +1,200 @@
+---
+title: How to deploy Haru-122B
+description: "Deploy Haru-122B full-duplex voice: NVFP4 on one 96 GB Blackwell GPU or GGUF on 20 to 24 GB plus RAM, self-hosted or on InferenceKey. Tested on RTX PRO 6000."
+sidebar:
+  label: Haru-122B (full-duplex voice)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Haru-122B** (Haru-122B-A10B-Preview) by higurashi (Apache-2.0) is a full-duplex spoken dialogue model: it listens and speaks at the same time, one 133 ms frame at a time, and decides by itself when to talk, when to backchannel and when to stay quiet. It is continually pretrained from Qwen3.5-122B-A10B, a mixture of experts with 122B parameters and 10B active per token, and speaks nine main languages (English, Spanish, Portuguese, German, French, Chinese, Japanese, Russian and Korean). This guide deploys it in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. There are two builds: **NVFP4** on the authors' vLLM-Omni server, for one 96 GB Blackwell card, and **GGUF** on the authors' patched llama.cpp, for a 20 to 24 GB card with the experts in system RAM. We tested it on 2026-12-18 on an RTX PRO 6000 Blackwell 96 GB (NVFP4), an RTX 4090 24 GB and an RTX A4500 20 GB (GGUF).
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU (NVFP4)** | One Blackwell GPU with 96 GB or more (RTX PRO 6000, B200, B300). It ran on a real RTX PRO 6000 Blackwell Server Edition 96 GB with a peak of 86,749 MiB as shipped, 80,423 MiB with the smallest settings. The weights alone take 74.75 GiB on the card: nothing below 96 GB holds the NVFP4 build. |
+| **GPU (GGUF)** | The `IQ2_S-IQ4_XS` build (2-bit experts) with the experts on the CPU. It ran in real time on a real RTX 4090 24 GB (14,307 MiB peak) and a real RTX A4500 20 GB (13,665 MiB peak), both with 62 GB of system RAM. The authors ask for about 64 GB of RAM. A 16 GB card was not in stock: untested. |
+| **Disk** | NVFP4: 80 GB of weights, 9.1 GB of server venv and 9.0 GB of uv cache. Our 100 GB container disk filled to 93 %; `.env.example` asks for 120 GB of free local disk. GGUF: 52 GB of weights plus a llama.cpp build. Keep it on a local disk. |
+| **Runtime** | The backend itself runs on Python 3.10 to 3.13. NVFP4: `setup()` builds a separate Python 3.12 venv with the versions the authors tested, `vllm==0.32.0 vllm-omni==0.32.0 haru-speech-vllm==0.2.1` (torch 2.13.0+cu130, transformers 5.19.0); our card had NVIDIA driver 595.112.07. GGUF: `haru-speech-llama==0.2.1` and `haru-speech[triton]==0.2.1`, and the authors' llama.cpp built with CUDA on first start (needs git, CMake, a C++ compiler and `nvcc`). |
+| **Voice** | Haru ships without voices: you give it 3 s to 3 min of ONE speaker. Only use a voice you have the right to use. |
+| **Licence** | Apache-2.0. It is a research preview: it chats naturally, but it is not an assistant and not a reliable source of facts (the authors say so). |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia/backend.py) | The NVFP4 custom backend: builds the server venv while the weights download, writes the authors' deploy config, starts `vllm-omni serve` on a loopback port and plays each request into its realtime WebSocket frame by frame. |
+| [`backend_gguf.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia/backend_gguf.py) | The GGUF variant: downloads the quant folder, builds the authors' patched llama.cpp and runs their `DuplexSession`. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia/requirements.txt) | The NVFP4 backend's dependencies (`inferencekey`, `uv`, `aiohttp`, `huggingface_hub[hf_xet]`, ...). |
+| [`requirements-gguf.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia/requirements-gguf.txt) | The GGUF backend's dependencies (`haru-speech-llama==0.2.1`, `haru-speech[triton]==0.2.1`, `cmake`, ...). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, makes one call and saves the audio. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia/publish.py) | Packages the backend (`--variant gguf` for the GGUF one) and uploads it to your tenant as a custom backend. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia/.env.example) | The variables `main.py` and `publish.py` read, with placeholders. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia/README.md) | The full request format, every option and setting, and every number we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment and install the backend's dependencies (the SDK is the `inferencekey` line; see [Custom backends](/en/guides/custom-backends/) for how to install it today):
+
+   ```bash
+   python -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start builds the vLLM-Omni venv and downloads the 80 GB checkpoint to `~/.cache/haru122b-backend` (`HARU_CACHE_DIR` moves it), then starts the server; this took 268.9 s on our RTX PRO 6000:
+
+   ```bash
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:Haru122BDuplexBackend
+   ```
+
+   For the GGUF build, install `requirements-gguf.txt` instead and use `--backend backend_gguf:Haru122BGgufBackend`.
+
+3. Wait until it is ready, then send one call: the caller's clip and a voice clip, both base64 WAV.
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # 200 once setup() has finished
+
+   python - <<'EOF' > request.json
+   import base64, json
+   b64 = lambda p: base64.b64encode(open(p, "rb").read()).decode()
+   print(json.dumps({"id": "call-1", "input": {
+       "audio_b64": b64("caller.wav"),        # what the other person says
+       "voice_clip_b64": b64("my-voice.wav"), # 3 s to 3 min of one speaker
+       "language": "en",
+       "character": {"name": "Anna", "gender": "female", "persona": "A friendly old friend."},
+       "tail_seconds": 8, "seed": 7, "concurrent": 2}}))
+   EOF
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" --data-binary @request.json > reply.json
+   ```
+
+4. `reply.json` holds `output.audio_b64` (the model's side, 24 kHz), `output.conversation_b64` (caller left, model right), `output.text` with its timing (`words`), `output.timings` (time per 133 ms frame, when the model started to talk) and, with `concurrent: 2`, `output.other_sessions` for the second conversation that ran at the same time.
+
+</Steps>
+
+<Aside type="caution">
+We did not run the model through this self-hosted runtime by hand on a GPU: the GPUs we tested on were gone before we did. What ran on 2026-12-18 is this exact `backend.py` behind InferenceKey workers, which start it with the same `python -m inferencekey.backend.serve` runtime: every number below comes from there. On the same day we served this `backend.py` with `python -m inferencekey.backend.serve` on a CPU, with the server venv install skipped, the weights download pointed at a tiny test repository, and a stand-in for the vLLM-Omni server that speaks the same realtime WebSocket protocol but answers with a tone instead of the model. `/healthz` answered 200, the backend wrote the authors' deploy config (`cutlass` MoE kernel, 2 sessions, 8 GiB cache, 32768 positions) and started the server with the authors' flags, and the `/process` call above came back with a WAV, the two-channel copy and the timings of both sessions. That checks the wiring, not the model. The GGUF variant was not served by hand. The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered GPU worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`, scopes `workload:read` and `workload:write`), a data-plane key (`ik_live_`), your project slug and your worker id. See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   cp .env.example .env
+   ```
+
+2. Publish the backend once (or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py             # NVFP4, vLLM-Omni
+   python publish.py --variant gguf   # the GGUF variant, if you use it
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, turns on the chat route, makes one call and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py caller.wav my-voice.wav                       # English card
+   python main.py llamada.wav mi-voz.wav --language es --concurrent 2
+
+   # the GGUF variant on a 24 GB GPU with about 64 GB of RAM
+   HARU_BACKEND_SLUG=haru-122b-gguf-full-duplex HARU_WORKLOAD_SLUG=haru-122b-gguf \
+     python main.py caller.wav my-voice.wav
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("HARU_WORKLOAD_SLUG", "haru-122b")
+BACKEND_SLUG = os.environ.get("HARU_BACKEND_SLUG", "haru-122b-nvfp4-full-duplex")
+# The GGUF variant (publish.py --variant gguf) runs on a 24 GB GPU with the experts in RAM.
+GGUF = "gguf" in BACKEND_SLUG
+
+mgmt = ManagementClient.from_env()
+spec = WorkloadSpec(
+    slug=SLUG,
+    name="Haru-122B voice line" + (" (GGUF)" if GGUF else ""),
+    model="higurashi-ai/Haru-122B-A10B-Preview-" + ("GGUF" if GGUF else "NVFP4"),
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    task_type="text2audio",
+    worker_id=os.environ["IK_WORKER_ID"],
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+    # The first start installs vLLM and downloads 80 GB: give setup() time.
+    # HARU_* variables (see README) pass through to the backend, e.g. HARU_KV_CACHE_GIB.
+    config={"ready_timeout_secs": 2700, "request_timeout_secs": 600,
+            "env": {k: v for k, v in os.environ.items() if k.startswith("HARU_") and k not in (
+                "HARU_WORKLOAD_SLUG", "HARU_BACKEND_SLUG")}},
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=2700)
+```
+
+A call is an OpenAI-style chat request with the caller's audio as an `input_audio` part, sent to `POST {base}/endpoint/{project}/haru-122b/v1/chat/completions` with the `ik_live_` key. The voice clip, the character card and the options go in `extra_body`; the answer's message content is a JSON string with the audio, the text and the timings. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/haru-122b-a10b-nvfp4-full-duplex-vllm-omni-custom-backend-private-nvidia/README.md#the-request) has the full format.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-18, all real cards (nothing emulated), synthetic callers. NVFP4 frame times are the round trip of one frame over the local WebSocket (append sent, model frame back); GGUF frame times are measured by the authors' `DuplexSession`.
+
+| Card | Build | Time per 133 ms frame (median) | Peak on the card | Ready after `ensure()` |
+| --- | --- | --- | --- | --- |
+| RTX PRO 6000 Blackwell 96 GB | NVFP4, one call | 21.4 to 22.8 ms (6.0 to 6.2x real time) | 86,749 MiB | 272.3 s fresh (80 GB download 19.2 s, server start 213.3 s); 99.7 s warm |
+| RTX PRO 6000 Blackwell 96 GB | NVFP4, two calls at once | 39.3 to 41.9 ms each | 86,749 MiB | |
+| RTX PRO 6000 Blackwell 96 GB | NVFP4, 1 session, 2 GiB cache, 8192 positions | 21.4 to 21.6 ms | 80,423 MiB | |
+| RTX 4090 24 GB, 62 GB RAM | GGUF IQ2_S-IQ4_XS, 3 expert layers on the GPU | 53 to 75 ms (1.8 to 2.5x) | 14,307 MiB | 306.5 s fresh (llama.cpp build 248.4 s, 52 GB download 40.6 s) |
+| RTX A4500 20 GB, 62 GB RAM | GGUF IQ2_S-IQ4_XS, 12 CPU threads | 71 to 83 ms (1.6 to 1.9x) | 13,665 MiB | 938.5 s fresh (llama.cpp build 753.3 s); 29.6 s warm |
+
+- No frame took longer than 133 ms in any call (worst: 117 ms with two calls at once on the RTX PRO 6000, 133.16 ms on the RTX 4090 at live pace). With `pace: realtime` there were 0 late frames, also with two calls at once.
+- Asked for the capital of Australia (the same clip on which Haru-4B said "Sydney"), NVFP4 said "Canberra" in 2 of 3 default tries ("Can't you?" in the third). The 2-bit GGUF build said "Canberra" in 1 of 5 tries (Melbourne, Sydney, twice "No, I don't").
+- After a greeting or a question it started talking 0.03 to 2.0 s after the caller's last word. After a 16 s story it stayed silent once (default settings), and it sometimes introduces itself out of context.
+- On the RTX A4500 the default thread count (48 host CPUs visible, a quota of about 10) made a frame take 169.6 ms, slower than real time; 12 threads brought it to 72 ms.
+
+## Troubleshooting
+
+- **The disk fills during the first NVFP4 start.** Weights (80 GB), the server venv (9.1 GB) and the uv cache (9.0 GB) took 93 % of our 100 GB container disk. Give the worker 120 GB of free local disk, and keep `HARU_CACHE_DIR` on a local disk, not a network volume.
+- **vLLM refuses to start with the FlashInfer TRT-LLM MoE kernel.** The model adds a learned bias to the expert choice, so the MoE kernel must be `cutlass`. The authors' deploy config `haru_122b_nvfp4`, which the backend writes, already sets it. The NVFP4 build also needs a Blackwell GPU (FP4 tensor cores).
+- **GGUF frames are slower than real time on a pod with many CPUs.** The container may see more CPUs than its quota lets it use. Set `HARU_THREADS` to the CPUs it can really use (12 on our RTX A4500 pod); with `HARU_THREADS=0` the backend reads the cgroup quota (v1 and v2).
+- **The first GGUF start takes minutes.** It compiles llama.cpp with CUDA on every fresh worker: 248.4 s on the RTX 4090 pod, 753.3 s on the RTX A4500 pod. The image needs git, CMake, a C++ compiler and `nvcc` (NVIDIA's CUDA images have them).
+- **A long call loses its two-channel copy or returns an error.** A result travels in one message of at most 8 MB. The backend switches to FLAC on its own, then drops the two-channel copy, and returns a clear error if the reply alone is too big: send a shorter clip or less `tail_seconds`.
+- **`concurrent must be 1 to 2`.** Conversations at once are capped by the server's `max_sessions` (2 as the authors ship it, `HARU_MAX_SESSIONS` to change it). The GGUF variant serves one conversation at a time.
+
+## FAQ
+
+**How much GPU memory does Haru-122B need?** The NVFP4 build peaked at 86,749 MiB on a 96 GB RTX PRO 6000 as shipped, and at 80,423 MiB with one session, a 2 GiB cache and 8192 positions; the weights alone are 74.75 GiB, so it needs a 96 GB Blackwell card. The 2-bit GGUF build peaked at 13,665 to 14,307 MiB on the card, with the experts in 62 GB of system RAM.
+
+**Does Haru-122B run on a 24 GB card?** Yes, the GGUF `IQ2_S-IQ4_XS` build ran in real time on a real RTX 4090 24 GB and a real RTX A4500 20 GB, both with 62 GB of RAM. It got the fact question right less often than NVFP4.
+
+**Can I use Haru-122B commercially?** The weights and code are Apache-2.0. It is a research preview and not a reliable source of facts, and the voice you clone is your responsibility: only use one you have the right to use.
+
+**Does it stream from a live microphone?** Not in this example: each request carries one recorded clip, fed to the model frame by frame like a live line. The server's realtime WebSocket is not exposed through the InferenceKey endpoint.
+
+## Read more
+
+<LinkCard title="Full write-up: Haru-122B talks in real time on one 96 GB card" href="https://inferencekey.com/research/haru-122b-voice-one-blackwell-card" description="The test, the calls we recorded, the memory ladder from 96 GB down to 20 GB and what went wrong." />
+<LinkCard title="Video: the Haru-122B deploy test" href="https://www.youtube.com/watch?v=63n4a0CWi28" description="Our calls played in full, with the latency and memory numbers on screen." />
+<LinkCard title="Haru-122B-A10B-Preview on Hugging Face" href="https://huggingface.co/higurashi-ai/Haru-122B-A10B-Preview" description="The authors' model card, weights and licence." />
