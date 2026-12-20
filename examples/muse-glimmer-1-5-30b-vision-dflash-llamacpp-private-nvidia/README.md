@@ -69,6 +69,8 @@ GLIMMER_CONTEXT=524288 GLIMMER_EXTRA_ARGS="-np 1 -ctk q4_0 -ctv q4_0" python mai
 GLIMMER_CONTEXT=32768 GLIMMER_EXTRA_ARGS="-np 1 --no-mmproj" GLIMMER_STEPS=card,agent,document python main.py
 ```
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy Muse Glimmer 1.5](https://docs.inferencekey.com/en/deploy/muse-glimmer-1-5/).
+
 ## 2. What we measured (2026-12-20)
 
 Through the InferenceKey endpoint unless noted, one request at a time, the

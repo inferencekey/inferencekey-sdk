@@ -1,0 +1,226 @@
+---
+title: How to deploy Muse Glimmer 1.5
+description: "Deploy Muse Glimmer 1.5 30B (INT4 GGUF, vision, DFlash-2) with llama.cpp on one 24 GB NVIDIA GPU: self-hosted or on InferenceKey. Tested on RTX 4090 and A40."
+sidebar:
+  label: Muse Glimmer 1.5 (coding and agents)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Muse Glimmer 1.5** by Meta Superintelligence Labs (Apache-2.0) is an open coding and agent model: a dense 29.6B-parameter transformer with a 1.8B vision encoder, text, image and video in, text out, and a context of more than 1M tokens. The authors ship it with 4-bit weights trained for quantization and a 2.8B DFlash-2 drafter for speculative decoding. This guide serves the authors' INT4 GGUF with llama.cpp on one NVIDIA GPU in two ways, both with the InferenceKey SDK example: **self-hosted**, running `llama-server` by hand, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-20 on a real RTX 4090 24 GB, a real NVIDIA A40 48 GB and a real RTX A4500 20 GB (text only).
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU with 24 GB for vision and long context. The default command (128K context, 4 slots, vision, DFlash-2) peaked at 22,422 MiB on a real RTX 4090 24 GB; a 512K context with a 4-bit KV cache and one slot peaked at 22,998 MiB on the same card. A real RTX A4500 20 GB ran it text only at a 32K context (17,585 MiB). A 512K context with q8_0 KV (24,453 MiB) and a 1M context with q4_0 KV (25,663 MiB) did not fit 24 GB (measured on the A40). No real 16 GB card was tried. |
+| **Disk** | 19.2 GB from one Hugging Face repo: the 15.7 GB model, the 1.7 GB vision and video projector and the 1.9 GB DFlash-2 drafter. |
+| **Runtime** | llama.cpp **b13527** or newer (Muse Glimmer 1.5 vision and video is [PR #35153](https://github.com/ggml-org/llama.cpp/pull/35153), merged 2026-12-18), prebuilt `ubuntu-cuda-13.5-x64` build. That build needs the **CUDA 13.5 runtime libraries**; with an older runtime it runs on the CPU without an error (see Troubleshooting). It ran with drivers 580 (CUDA 13.0) and 595 (CUDA 13.2). The authors note that video input needs `ffmpeg` and `ffprobe` on the `PATH`. |
+| **Which checkpoint** | The GGUF is the authors' recommended path for GPUs before Blackwell (RTX 30/40, A-series, L40S). It stores the exact trained INT4 codes in `Q4_K`. The NVFP4 checkpoint with vLLM or SGLang is for Blackwell cards; the INT4 safetensors are for engine authors, not loaded directly by standard engines. |
+| **Licence** | Apache-2.0, not gated. Knowledge cutoff 2026-02-28. The authors recommend extra guardrails (such as human confirmation for irreversible actions) when the model can take real actions as an agent, and say it is not intended for people under 18. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/main.py) | Deploys the model on InferenceKey with `ensure()`, asks the model card's sum, rebuilds a screenshot as HTML, fixes a failing test suite as a tool-calling agent, describes a bug-report video, optionally reads a long document, saves `outputs/` and deletes the workload. |
+| [`screenshot.png`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/screenshot.png) | A fictional billing dashboard (Larkspur Billing) to rebuild as one HTML file. |
+| [`bug-report.mp4`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/bug-report.mp4) | A fictional 7-second screen recording: "Mark as paid" updates the row but not the summary cards. |
+| [`repo/billing/invoice.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/repo/billing/invoice.py) | The tiny package the agent fixes: two bugs (VAT on the discounted net, an invoice "overdue" on its due date). |
+| [`repo/billing/money.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/repo/billing/money.py) | Money helpers of the same package. |
+| [`repo/billing/__init__.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/repo/billing/__init__.py) | Package marker. |
+| [`repo/tests/test_invoice.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/repo/tests/test_invoice.py) | 5 tests, 2 failing at the start. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/.env.example) | The variables `main.py` reads: tokens, project, worker id, context, extra flags, drafter length, reasoning effort, steps, llama.cpp pins. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/requirements.txt) | Client side: the SDK build, `requests` and `pytest` (the agent's tests run on your machine). |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/.gitignore) | Keeps `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/README.md) | The command explained, every number we measured, the GPU ladder and troubleshooting. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+This path runs the engine directly: llama.cpp's `llama-server` serves an OpenAI-compatible API on your own machine, with no account and no platform. The SDK comes in on Option 2.
+
+<Steps>
+
+1. Download `llama-b13527-bin-ubuntu-cuda-13.5-x64.tar.gz` from the [b13527 release](https://github.com/ggml-org/llama.cpp/releases/tag/b13527) and unpack it. If your machine does not have the CUDA 13.5 runtime, also unpack the same release's `cudart-llama-b13527-bin-ubuntu-cuda-13.5-x64.tar.gz` and put its three libraries (`libcudart.so.13`, `libcublas.so.13`, `libcublasLt.so.13`) next to `llama-server`.
+
+2. Check that llama.cpp sees the GPU. `Available devices: (none)` means the CUDA runtime is missing and it would run on the CPU:
+
+   ```bash
+   ./llama-server --list-devices
+   ```
+
+3. Start `llama-server` with the example's command. `-hf` takes the model, the vision and video projector and (with `--spec-type draft-dflash`) the DFlash-2 drafter from the same repo, 19.2 GB in all:
+
+   ```bash
+   ./llama-server -hf meta-models/Muse-Glimmer-1.5-30B-GGUF:Q4_K --alias muse-glimmer-1.5 -ngl 999 -fa on -c 131072 \
+     --image-max-tokens 4096 --jinja --temp 1.0 --top-p 0.95 --top-k 64 \
+     --spec-type draft-dflash --spec-draft-n-max 15 -ngld 999 \
+     --host 127.0.0.1 --port 8080
+   ```
+
+   For a 512K context on a 24 GB card change `-c 131072` to `-c 524288` and add `-np 1 -ctk q4_0 -ctv q4_0`. For a 20 GB card, text only: `-c 32768` and add `-np 1 --no-mmproj`.
+
+4. Wait until `curl -s http://127.0.0.1:8080/health` answers, then send the example's screenshot with the OpenAI client and the authors' sampling. `reasoning_effort` goes in `chat_template_kwargs` (low, medium, high, xhigh; default xhigh):
+
+   ```python
+   import base64
+   from openai import OpenAI
+
+   client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="unused")
+   image = base64.b64encode(open("screenshot.png", "rb").read()).decode()
+   r = client.chat.completions.create(
+       model="muse-glimmer-1.5",
+       messages=[{"role": "user", "content": [
+           {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image}"}},
+           {"type": "text", "text": "Write a single self-contained HTML file (inline CSS, no JavaScript, "
+                                    "no external assets) that reproduces this dashboard screenshot. "
+                                    "Reply with the HTML only, in one ```html code block."}]}],
+       max_tokens=16384, temperature=1.0, top_p=0.95,
+       extra_body={"top_k": 64, "chat_template_kwargs": {"reasoning_effort": "high"}},
+   )
+   print(r.choices[0].message.content)
+   ```
+
+5. The answer is in `content`. A video goes in as a `video_url` part with a `data:video/mp4;base64,...` URL, and with `tools=[...]` the model answers with OpenAI `tool_calls` (that needs `--jinja`). `main.py` has the full agent loop.
+
+</Steps>
+
+<Aside type="note">
+The same `llama-server` command, with llama.cpp b13527 and the same GGUF files, ran verbatim (plus `--port`) through the InferenceKey worker on 2026-12-20, on a real NVIDIA A40, RTX 4090 and RTX A4500. On the same day we also ran `llama-server` by hand on those GPU hosts (same binary and files) for the memory ladder and the long-context test, and the answers were right, including a 489,491-token prompt on the RTX 4090. We did not run the OpenAI client snippet above against a bare server.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same command runs on your registered NVIDIA worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code. The worker installs the prebuilt llama.cpp release itself.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`, scopes `workload:read` and `workload:write`), a data-plane key (`ik_live_`), your project slug and your worker id. See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   cp .env.example .env
+   pip install -r requirements.txt
+   ```
+
+2. Deploy and call it. `main.py` runs `ensure()`, waits until `llama-server` serves, runs the calls, saves `outputs/` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py
+   # RTX 4090 24 GB, 512K context: 4-bit KV cache, one slot
+   GLIMMER_CONTEXT=524288 GLIMMER_EXTRA_ARGS="-np 1 -ctk q4_0 -ctv q4_0" python main.py
+   # 20 GB card (RTX A4500), text only, 32K context
+   GLIMMER_CONTEXT=32768 GLIMMER_EXTRA_ARGS="-np 1 --no-mmproj" GLIMMER_STEPS=card,agent,document python main.py
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` for the built-in `llamacpp` backend. The `INFERENCEKEY_LLAMACPP_*` pins at the front of the command make the worker install the prebuilt b13527 CUDA build instead of compiling llama.cpp:
+
+```python
+import os
+
+from inferencekey import (
+    Backend,
+    DataClient,
+    ExecutionPolicy,
+    InferenceKeyError,
+    ManagementClient,
+    WorkloadSpec,
+)
+
+REPO = "meta-models/Muse-Glimmer-1.5-30B-GGUF"
+QUANT = os.environ.get("GLIMMER_QUANT", "Q4_K")
+CONTEXT = int(os.environ.get("GLIMMER_CONTEXT", "131072"))
+DRAFT_MAX = os.environ.get("GLIMMER_DRAFT_MAX", "15")  # 0 turns DFlash-2 off
+LLAMACPP_TAG = os.environ.get("GLIMMER_LLAMACPP_TAG", "b13527")
+LLAMACPP_ASSET = os.environ.get("GLIMMER_LLAMACPP_ASSET", "ubuntu-cuda-13.5-x64")
+
+PINS = f"INFERENCEKEY_LLAMACPP_TAG={LLAMACPP_TAG} "
+if LLAMACPP_ASSET:
+    PINS += f"INFERENCEKEY_LLAMACPP_ASSET={LLAMACPP_ASSET} "
+COMMAND = (
+    PINS
+    + f"llama-server -hf {REPO}:{QUANT} --alias muse-glimmer-1.5 -ngl 999 -fa on -c {CONTEXT} "
+    "--image-max-tokens 4096 --jinja --temp 1.0 --top-p 0.95 --top-k 64"
+)
+if DRAFT_MAX != "0":
+    COMMAND += f" --spec-type draft-dflash --spec-draft-n-max {DRAFT_MAX} -ngld 999"
+if os.environ.get("GLIMMER_EXTRA_ARGS"):
+    COMMAND += " " + os.environ["GLIMMER_EXTRA_ARGS"]
+
+SLUG = "muse-glimmer-1-5"
+
+mgmt = ManagementClient.from_env()
+spec = WorkloadSpec(
+    name=f"Muse Glimmer 1.5 30B ({QUANT}, DFlash-2, llama.cpp)",
+    slug=SLUG,
+    model=REPO,
+    backend=Backend.LLAMACPP,
+    command=COMMAND,
+    task_type="text2text",
+    # Pin to your NVIDIA worker (24 GB or more, see README). Never hard-code the id.
+    worker_id=os.environ["IK_WORKER_ID"],
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is an OpenAI chat request to `POST {base}/endpoint/{project}/muse-glimmer-1-5/v1/chat/completions` with the `ik_live_` key (images as `image_url` parts, video as `video_url` parts, tools as OpenAI `tools`, `reasoning_effort` in `chat_template_kwargs`), or `DataClient.from_env().endpoint("muse-glimmer-1-5").generate_text(...)` from the SDK. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia/README.md#1-run-it) has the command explained and the settings for each card.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-20, all real cards, the authors' INT4 GGUF with DFlash-2 (`--spec-draft-n-max 15`), one request at a time, through the endpoint unless the row says direct, with the authors' sampling (temperature 1.0, top_p 0.95, top_k 64) and the weights already on the worker's disk. Speed tests are 1,024 generated tokens with `reasoning_effort` low; the other steps use high.
+
+| What | RTX 4090 24 GB | NVIDIA A40 48 GB | RTX A4500 20 GB |
+| --- | --- | --- | --- |
+| Configuration | 512K context, q4_0 KV, 1 slot | 128K context, 4 slots | 32K, 1 slot, no vision |
+| `ensure()` to ready (install + load) | 16.6 s | 15.7 s | 13.3 s |
+| GPU memory peak | 22,998 MiB | 22,409 MiB | 17,585 MiB |
+| Code, 1,024 tokens | 194.9 tok/s (direct, 128K) | 123.0 tok/s | 113.3 tok/s |
+| Same without DFlash-2 (direct) | 55.0 tok/s | 33.7 tok/s | not run |
+| Screenshot to HTML (1,421 prompt tokens) | 22.2 s, 166 tok/s | 28.8 s, 115 tok/s | not run (no vision) |
+| Agent fixes the failing tests | 6 turns, 8.7 s | 6 turns, 11.0 to 16.1 s | 6 turns, 13.5 s |
+| Bug-report video (2,021 prompt tokens) | 14.7 s | 19.1 to 27.8 s | not run |
+| 121,435-token code dump, first token | 45.9 s, then 174.8 tok/s | 110.4 s, then 120.8 tok/s | not run |
+| 489,491-token code dump | prefill about 301 s, then 118.2 tok/s (direct) | not run | not run |
+
+- Quality: the agent fixed the test suite in 5 of 5 runs (it fixed the VAT and the due-date check each time), the screenshot came back with every label, number and status pill right (2 of 2), the bug video was described right (3 of 3), and three facts planted in a code dump were all found at 3.6K, 121K and 489K tokens.
+- DFlash-2 made code 3.5x faster on both the A40 and the RTX 4090 (2.5 to 2.8x on prose) for about 2.3 GB more GPU memory.
+- Four requests sent at once through the endpoint were served one after another (first tokens 1.6, 8.2, 14.4 and 19.8 s), 79.6 tok/s in all.
+- What went wrong: the prebuilt llama.cpp ran on the CPU at first (CUDA runtime too old on the worker image), the source-build route failed (`nvcc` not on the `PATH`), and the 489K-token prompt was cut by the endpoint after 122 s (`inference_timeout`); its answer came from `llama-server` directly. `wait_until_ready()` also hung once on a workload that was already ready (a second `ensure()` with the same spec). These are still open.
+
+## Troubleshooting
+
+- **The workload is ready but answers at about 8 tokens per second and the GPU shows 0 MiB.** The prebuilt b13527 build needs the CUDA 13.5 runtime; with an older one (our worker image had 13.0) `libggml-cuda.so` fails to load (`undefined symbol: cudaLaunchHostFunc_v2`) and llama.cpp falls back to the CPU without an error. Copy the three libraries of the release's `cudart-llama-b13527-bin-ubuntu-cuda-13.5-x64.tar.gz` next to `llama-server` (on an InferenceKey worker, in `/opt/inferencekey/llamacpp/b13527/`).
+- **`cmake configure failed` on the worker, or `No CMAKE_CUDA_COMPILER could be found`.** The source build (`GLIMMER_LLAMACPP_ASSET=` empty) needs `nvcc` on the `PATH`. Use the prebuilt asset, or put `/usr/local/cuda/bin` on the worker's `PATH`.
+- **`inference_timeout` on a very long prompt through InferenceKey.** The endpoint gives up when the prompt takes more than about two minutes to read (about 260K tokens on an RTX 4090, about 130K on an A40). Keep prompts under about 120K tokens through the endpoint for now, or call `llama-server` directly.
+- **Out of memory on a 24 GB card.** A 512K context with q8_0 KV or a 1M context does not fit. Use `-c 524288 -np 1 -ctk q4_0 -ctv q4_0`, or a smaller context.
+- **Prompt sharing between slots is off.** llama.cpp disables it for this model ("not supported with a sliding window, it needs --swa-full"). Expected.
+- **`wait_until_ready()` hangs on a second run with `IK_KEEP_ALIVE=1`.** It happened once in our test on a workload that was already ready. Stop it and call the endpoint directly, or delete the workload and run again.
+
+## FAQ
+
+**How much GPU memory does Muse Glimmer 1.5 need?** With the INT4 GGUF, vision and the DFlash-2 drafter, 22,422 MiB at a 128K context with 4 slots and 22,998 MiB at a 512K context with a 4-bit KV cache, both on a real RTX 4090 24 GB. Text only at a 32K context it used 17,585 MiB on a real RTX A4500 20 GB.
+
+**Does Muse Glimmer 1.5 run on a 16 GB card?** We did not try a real 16 GB card. Text only, at a 32K context and without the drafter, it used 15,398 MiB on an RTX 4090 at 54.7 tok/s: that leaves almost nothing on a 16 GB card, and without the drafter the speed falls to about a quarter.
+
+**Can I use Muse Glimmer 1.5 commercially?** The model card says it is intended for commercial and research use, under Apache-2.0 and the authors' Usage Policy.
+
+**Does it work with the OpenAI API?** Yes. `llama-server` serves `/v1/chat/completions` with images as `image_url` parts and video as `video_url` parts, and with `--jinja` tool calls come back as OpenAI `tool_calls`. In our test the agent loop worked through the InferenceKey endpoint in 5 of 5 runs.
+
+## Read more
+
+<LinkCard title="Full write-up: a coding model on one 24 GB card" href="https://inferencekey.com/research/muse-glimmer-coding-model-24gb-card" description="The screenshot, the agent, the bug video, 489K tokens of code and the GPU ladder." />
+<LinkCard title="Video: can one card be your coding assistant?" href="https://youtu.be/okyq9PLLzZE" description="The deploy, the agent fixing the tests, the bug video and the GPU ladder, with the numbers on screen." />
+<LinkCard title="The example on GitHub" href="https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/muse-glimmer-1-5-30b-vision-dflash-llamacpp-private-nvidia" description="main.py, the screenshot, the video, the test repo and every number we measured." />
+<LinkCard title="Muse Glimmer 1.5 on Hugging Face" href="https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B" description="The authors' model card, getting started and licence." />
+<LinkCard title="The INT4 GGUF with the DFlash-2 drafter" href="https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF" description="The Q4_K model, the vision projector and the drafter used here." />
