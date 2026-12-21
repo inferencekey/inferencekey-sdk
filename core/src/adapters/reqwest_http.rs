@@ -25,25 +25,36 @@ use serde_json::Value;
 
 use crate::domain::sse::{parse_sse_line, SseLine};
 use crate::errors::{CoreError, CoreResult, PermissionCode};
-use crate::ports::http::{BoxFuture, HttpMethod, HttpPort, HttpRequest, JsonStream};
+use crate::ports::http::{BoxFuture, HttpMethod, HttpPort, HttpRequest, JsonStream, RawRequest};
 
-/// `reqwest`-backed [`HttpPort`]. Cheap to clone (the inner client is an `Arc`).
+/// `reqwest`-backed [`HttpPort`]. Cheap to clone (the inner clients are `Arc`s).
+///
+/// Holds two clients: the pooled `client` every request uses, and
+/// `fresh_client`, which keeps no idle connections and speaks HTTP/1.1 only,
+/// so each request sent through it opens a new connection of its own. A
+/// [`RawRequest`] with `fresh_connection` set goes through the latter (the
+/// hedged resend of an upload).
 #[derive(Clone)]
 pub struct ReqwestHttp {
     client: reqwest::Client,
+    fresh_client: reqwest::Client,
 }
 
 impl ReqwestHttp {
     /// Build an adapter over a default `reqwest` client.
     pub fn new() -> Self {
-        Self {
-            client: reqwest::Client::new(),
-        }
+        Self::with_client(reqwest::Client::new())
     }
 
     /// Wrap an already-configured client (timeouts, proxy, …) chosen by the caller.
+    ///
+    /// The fresh-connection client is built with defaults: the caller's
+    /// settings apply to the pooled client only.
     pub fn with_client(client: reqwest::Client) -> Self {
-        Self { client }
+        Self {
+            client,
+            fresh_client: fresh_connection_client(),
+        }
     }
 
     /// PURE-ish: assemble the `reqwest` request from our transport-agnostic
@@ -65,20 +76,21 @@ impl Default for ReqwestHttp {
 
 impl HttpPort for ReqwestHttp {
     fn request_json<'a>(&'a self, req: HttpRequest) -> BoxFuture<'a, Value> {
+        Box::pin(async move { send_unary(self.build_request(&req)).await })
+    }
+
+    fn request_raw<'a>(&'a self, req: RawRequest) -> BoxFuture<'a, Value> {
         Box::pin(async move {
-            let response = self
-                .build_request(&req)
-                .send()
-                .await
-                .map_err(map_send_error)?;
-
-            let status = response.status();
-            let bytes = response.bytes().await.map_err(map_send_error)?;
-
-            match status.is_success() {
-                true => decode_body(bytes.as_ref()),
-                false => Err(map_status_error(status.as_u16(), bytes.as_ref())),
-            }
+            let client = match req.fresh_connection {
+                true => &self.fresh_client,
+                false => &self.client,
+            };
+            let builder = client
+                .request(to_method(req.method), &req.url)
+                .bearer_auth(&req.token)
+                .header(reqwest::header::CONTENT_TYPE, req.content_type)
+                .body(req.body);
+            send_unary(builder).await
         })
     }
 
@@ -99,6 +111,32 @@ impl HttpPort for ReqwestHttp {
 
             Ok(into_json_stream(response))
         })
+    }
+}
+
+/// The client behind [`RawRequest::fresh_connection`]: no idle pool, so every
+/// request dials a new connection, and HTTP/1.1 only, so it never multiplexes
+/// onto an existing HTTP/2 connection. Falls back to a default client (still a
+/// separate pool) if the builder fails, which only a broken TLS setup does.
+fn fresh_connection_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .pool_max_idle_per_host(0)
+        .http1_only()
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new())
+}
+
+/// EFFECT: send a unary request and decode its body, mapping transport
+/// failures and non-2xx statuses to [`CoreError`].
+async fn send_unary(builder: reqwest::RequestBuilder) -> CoreResult<Value> {
+    let response = builder.send().await.map_err(map_send_error)?;
+
+    let status = response.status();
+    let bytes = response.bytes().await.map_err(map_send_error)?;
+
+    match status.is_success() {
+        true => decode_body(bytes.as_ref()),
+        false => Err(map_status_error(status.as_u16(), bytes.as_ref())),
     }
 }
 
