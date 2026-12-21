@@ -20,6 +20,8 @@ flags (Mistral tokenizer and loader, 3-token MTP, Mistral reasoning and tool par
 | Policy | `fixed` (one always-on replica on your worker) |
 | License | Mistral 5 Ecosystem Open-Weight License (modified MIT): commercial use allowed, but a model-as-a-service business or a group above 1 billion USD of yearly revenue needs a separate agreement with Mistral |
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy Mistral 5 Nano](https://docs.inferencekey.com/en/deploy/mistral-5-nano/).
+
 ## What we measured (H100 PCIe 80 GB, 2026-12-21)
 
 | | |

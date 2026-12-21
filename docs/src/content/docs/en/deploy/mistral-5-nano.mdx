@@ -1,0 +1,213 @@
+---
+title: How to deploy Mistral 5 Nano
+description: "Deploy Mistral 5 Nano (95B-A7B, MXFP4) on one 80 GB GPU with Mistral's vLLM fork, self-hosted or on InferenceKey. Tested on an H100 PCIe 80 GB."
+sidebar:
+  label: Mistral 5 Nano (multimodal LLM)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Mistral 5 Nano** (Mistral 5 Nano Preview, `mistralai/NemoChonk-Nano-95B-A7B-Preview`) by Mistral AI is a multimodal mixture of experts: 95.2B parameters in total, 6.7B active per token, a 1M-token context, text and image in, text out, tool calling and a per-request reasoning effort (`low`, `high`, `max`). The official checkpoint keeps the routed experts in MXFP4 and the rest in MXFP8 (63.3 GB of weights) and has a 3-token multi-token prediction (MTP) drafter built in. Its licence is the Mistral 5 Ecosystem Open-Weight License, a modified MIT. Stock vLLM does not serve this architecture yet, so this guide runs Mistral's own vLLM fork inside an InferenceKey custom backend, in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-21 on a real NVIDIA H100 PCIe 80 GB.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One Hopper or Blackwell GPU with 80 GB or more: H100, H200, B200 (the fork supports SM90, SM100 and SM103). It ran on a real H100 PCIe 80 GB with a peak of 73,861 MiB of 81,559 MiB. Nothing smaller was tried: the weights alone take 58.07 GiB on the card, and A100 (Ampere) and RTX PRO 6000 (SM120) are not on the fork's list. |
+| **Disk** | About 100 GB free on a local disk: 63.3 GB of weights, an 8.5 GB server venv and caches. |
+| **Runtime** | The backend runs on Python 3.10 to 3.13. `setup()` builds a separate Python 3.12 venv with `torch==2.14.0` and the fork at commit `16916ca8`, using the precompiled kernels of upstream vLLM commit `5443de9e` (`VLLM_USE_PRECOMPILED=1`, nothing compiled with CUDA). Only the `cu132` build of that wheel exists, so the NVIDIA driver must support CUDA 13.2: ours was 595.112.07. The machine needs `git` or network access to GitHub to fetch the fork. |
+| **Inputs** | OpenAI chat messages: text, images as `image_url` parts, tools in the OpenAI shape, and `reasoning_effort` (`low`, `high`, `max`). |
+| **Licence** | Mistral 5 Ecosystem Open-Weight License (modified MIT): commercial use is allowed, but running it as a model-as-a-service business, or any use by a group above 1 billion USD of yearly revenue, needs a separate agreement with Mistral. The authors call the fork "a reference implementation" and say Hopper optimization is ongoing. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/backend.py) | The custom backend: builds the fork's venv while the weights download, starts `vllm serve` on a loopback port with the authors' flags and forwards OpenAI chat to it. |
+| [`requirements-backend.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/requirements-backend.txt) | The backend's dependencies (`inferencekey`, `uv`, `huggingface_hub[hf_xet]`). |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/requirements.txt) | The client side's dependencies for `main.py` and `publish.py` (`inferencekey`, `requests`). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, runs four calls (invoice, agent, contract, primes) and deletes the workload. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/.env.example) | The variables `main.py` and `publish.py` read, and the optional `NANO_*` backend settings, with placeholders. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/.gitignore) | Keeps `.env`, `outputs/`, `dist/` and `__pycache__/` out of git. |
+| [`invoice-scan.png`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/invoice-scan.png) | The scanned supplier invoice for the `invoice` call. |
+| [`invoice-truth.json`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/invoice-truth.json) | The invoice's right values, to score the answer. |
+| [`services-contract.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/services-contract.txt) | The long services contract for the `contract` call. |
+| [`contract-truth.json`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/contract-truth.json) | The three questions about the contract and the expected answers. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/README.md) | The request format, every setting, the known issue and every number we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment and install the backend's dependencies (in this folder they are in `requirements-backend.txt`; `requirements.txt` is for the client side). See [Custom backends](/en/guides/custom-backends/) for how the runtime works:
+
+   ```bash
+   python -m venv .venv && . .venv/bin/activate
+   pip install -r requirements-backend.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start fetches the fork, builds its venv and downloads the 63.3 GB checkpoint to `~/.cache/mistral5-nano-backend` (`NANO_CACHE_DIR` moves it), then starts `vllm serve`. With the venv and the weights already on disk, it took 612.6 s to be ready on our H100, most of it first-start kernel compilation:
+
+   ```bash
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:Mistral5NanoBackend
+   ```
+
+   `NANO_*` variables change the server (see `.env.example`), for example `NANO_MAX_MODEL_LEN=65536` or `NANO_MTP_TOKENS=0` to turn MTP off.
+
+3. Wait until it is ready, then send one job. The job's `input` is an OpenAI chat body; fields in `extra_body` are lifted to the top level:
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # 200 once setup() has finished
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" \
+     -d '{"id": "job-1", "input": {
+           "messages": [{"role": "user", "content": "How many primes are there below 100?"}],
+           "max_tokens": 16384,
+           "extra_body": {"reasoning_effort": "high"}}}'
+   ```
+
+4. The reply holds `output.text` (the answer), `output.reasoning`, `output.finish_reason`, `output.usage` and, when the model calls a tool, `output.tool_calls`. Mistral's recommended sampling (temperature 1.0, top_p 1.0, min_p 0.005) is applied when the request sets none. `{"id": "facts", "input": {"facts": true}}` returns the setup timings and what vLLM printed about memory instead.
+
+5. For the OpenAI route (`POST /v1/chat/completions`, also streamed), serve the backend with the runtime from the clone: the `inferencekey` release on PyPI (0.260725.739) predates `chat()` in custom backends and answers that route with 404.
+
+   ```bash
+   PYTHONPATH=../../bindings/python/python python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:Mistral5NanoBackend
+
+   curl -s -X POST http://127.0.0.1:8099/v1/chat/completions \
+     -H "Content-Type: application/json" \
+     -d '{"model": "mistral-5-nano", "messages": [{"role": "user", "content": "Hi"}],
+          "extra_body": {"reasoning_effort": "low"}}'
+   ```
+
+</Steps>
+
+<Aside type="caution">
+We did not run the model through this self-hosted runtime by hand on a GPU: the GPU was gone before we did. On 2026-12-21 we served this exact `backend.py` with `python -m inferencekey.backend.serve` on a CPU, with the fork install skipped (a ready venv marker in the cache), the weights download pointed at a tiny test repository and a stand-in for `vllm serve` that answers a fixed text instead of the model. `/healthz` answered 200, the backend started the server with the authors' flags (Mistral tokenizer, config and loader, Mistral reasoning and tool parsers, `--max-model-len 65536`, `--gpu-memory-utilization 0.92`, MTP with 3 tokens) and added the default sampling, and the `/process` call above came back with the answer. `/v1/chat/completions` answered 404 with the PyPI runtime and 200 with the clone's runtime. That checks the wiring, not the model. On the H100, the same `backend.py` was started by an InferenceKey worker with this runtime, but every number below was measured with calls straight to the fork's server on the GPU machine (see "What we measured"). The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered GPU worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Install the client side and fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`, scopes `workload:read` and `workload:write`), a data-plane key (`ik_live_`), your project slug and your worker id. See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   pip install -r requirements.txt
+   cp .env.example .env
+   ```
+
+2. Publish the backend once (or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready (up to 40 minutes), makes the four calls and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py
+   NANO_STEPS=invoice,agent IK_KEEP_ALIVE=1 python main.py
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("NANO_WORKLOAD_SLUG", "mistral-5-nano")
+BACKEND_SLUG = os.environ.get("NANO_BACKEND_SLUG", "mistral-5-nano-vllm-fork")
+
+mgmt = ManagementClient.from_env()
+spec = WorkloadSpec(
+    slug=SLUG,
+    name="Mistral 5 Nano back office",
+    model="mistralai/NemoChonk-Nano-95B-A7B-Preview",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    task_type="text2text",
+    worker_id=os.environ["IK_WORKER_ID"],
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+    # The first start installs the vLLM fork and downloads 63 GB: give setup() time.
+    # NANO_* variables (see README) pass through to the backend, e.g. NANO_MAX_MODEL_LEN.
+    config={"ready_timeout_secs": 2400, "request_timeout_secs": 900,
+            "env": {k: v for k, v in os.environ.items() if k.startswith("NANO_") and k not in (
+                "NANO_WORKLOAD_SLUG", "NANO_BACKEND_SLUG", "NANO_STEPS")}},
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=2400)
+```
+
+A call is an OpenAI chat request sent to `POST {base}/endpoint/{project}/mistral-5-nano/v1/chat/completions` with the `ik_live_` key; `reasoning_effort` and `min_p` go in `extra_body`, and the reasoning comes back in `message.reasoning` (or `delta.reasoning` when streaming). The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/mistral-5-nano-mxfp4-vllm-fork-custom-backend-private-nvidia/README.md#request) has the full format.
+
+<Aside type="caution">
+In our test on 2026-12-21 the workload became ready on InferenceKey, but its chat endpoint answered **404 `{"error": "not found"}`**: the worker installs the backend runtime from PyPI, and that release (0.260725.739) has no chat route for custom backends. Until a newer `inferencekey` is on PyPI, point the worker at a current SDK checkout with `INFERENCEKEY_SDK_PYTHON_DIR=<sdk>/bindings/python/python` in the worker's environment. This workaround has not yet been re-run end to end through the endpoint.
+</Aside>
+
+## What we measured
+
+On a real NVIDIA H100 PCIe 80 GB (driver 595.112.07), 2026-12-21, nothing emulated, `--max-model-len 65536`, `--gpu-memory-utilization 0.92`, MTP with 3 tokens. The workload became ready through InferenceKey, but because of the 404 above every call was made straight to the fork's OpenAI server on the GPU machine, not through the InferenceKey endpoint. Sampling: temperature 1.0, top_p 1.0, min_p 0.005.
+
+| What | Result |
+| --- | --- |
+| Ready after `ensure()`, venv and weights already on disk | 612.6 s: weights load 62.75 s (58.07 GiB), then "init engine (profile, create kv cache, warmup model) took 469.01 s" (Triton JIT, kernel warm-up, CUDA graphs 44 s) |
+| Fresh worker | weights (63.3 GB) about 1.8 min in parallel with fork fetch and install about 3.3 min; that run crashed at 263 s (see Troubleshooting). An uninterrupted fresh start is estimated at about 14 min, not measured end to end |
+| GPU memory | 73,861 MiB peak of 81,559 MiB; KV cache 693,507 tokens, 10.58 requests of 65,536 tokens at once; CUDA graphs 2.41 GiB |
+| Decode, one request, reasoning low | 143.6 tok/s (1,024 tokens, first token 1.51 s) |
+| Eight requests at once, reasoning low | 311.0 tok/s in total (8 x 512 tokens, 13.17 s wall) |
+| Scanned invoice to JSON, reasoning low | 12 of 12 fields right, arithmetic checked; 13.32 s with two other requests running; 6.29 s and 199.2 tok/s alone |
+| Customer email with two tools, reasoning high | `get_order_status` then `create_claim_ticket(reason=late)`, Spanish reply with the new date (2 of 2 runs); 3 model turns in 7.5 s alone |
+| Contract of 39,520 prompt tokens, 3 questions, reasoning low | 3 of 3 right with clause numbers; first token 6.1 s, 11.85 s (with two other requests running) |
+| "How many primes are there below 100?", reasoning high | "25" (right), 207 tokens, 2.87 s |
+| Model card example (map image + `get_weather`) | described the map, called `get_weather({"city": "Paris"})`, then answered with the tool result |
+
+- MTP mean acceptance length was 1.91 to 2.83 tokens per step (vLLM's SpecDecoding metrics).
+- The first start spent about 4 minutes compiling Triton kernels one at a time with the GPU idle: even with everything on disk, ready took over 10 minutes.
+- The first fresh start crashed with `ModuleNotFoundError: No module named 'runai_model_streamer'`; `backend.py` now installs the `[runai]` extra.
+- Nothing below 80 GB was tried, and we did not try MTP off, a lower `gpu_memory_utilization`, a longer context, H200 or B200.
+
+## Troubleshooting
+
+- **`ModuleNotFoundError: No module named 'runai_model_streamer'` when `vllm serve` starts.** The fork imports it while it loads the model, whatever `--load-format` says, even on one GPU. `backend.py` installs the fork with `-e .[runai]`; if you build the venv yourself, add the extra.
+- **The chat endpoint answers 404 `{"error": "not found"}`.** The backend runtime comes from the PyPI release 0.260725.739, which has no chat route for custom backends. On InferenceKey, set `INFERENCEKEY_SDK_PYTHON_DIR=<sdk>/bindings/python/python` on the worker; self-hosted, serve with `PYTHONPATH=../../bindings/python/python` from the example folder, or use `/process`.
+- **Ready takes about 10 minutes even with the weights on disk.** First-start Triton JIT compilation (single-threaded `ptxas`, GPU idle; FlashInfer's precompiled kernels are absent), kernel warm-up and CUDA graph capture. The caches stay on the worker's disk for the next start (a warm restart was not measured). `main.py` waits up to 40 minutes.
+- **The fork fetch is slow.** `git fetch --depth 1` of the fork took about 2 minutes for 61 MB from our GPU machine and sat on the critical path of the first start.
+- **The server will not start on an older driver.** Only the `cu132` build of the pinned upstream wheel exists: the driver must support CUDA 13.2 (595.x measured).
+- **It does not fit or is not supported on your card.** The weights take 58.07 GiB on the card, so anything below 80 GB is out; Ampere (A100) and SM120 (RTX PRO 6000) are not on the fork's list.
+- **Long contexts run out of KV memory.** The example uses `--max-model-len 65536`. The model's maximum, 1,048,576, needs far more KV memory than an 80 GB card has left after the weights.
+
+## FAQ
+
+**How much GPU memory does Mistral 5 Nano need?** On our H100 PCIe 80 GB it peaked at 73,861 MiB with `--gpu-memory-utilization 0.92` and a 65,536-token context; the model alone took 58.07 GiB. One 80 GB Hopper or Blackwell card is the floor.
+
+**Does Mistral 5 Nano run on an A100 or a 48 GB card?** Not with this setup. The A100 is Ampere, which the fork does not support, and 58.07 GiB of weights do not fit in 48 GB. We did not try any card below 80 GB.
+
+**Can I use Mistral 5 Nano commercially?** The Mistral 5 Ecosystem Open-Weight License allows commercial use, but a model-as-a-service business, or a group above 1 billion USD of yearly revenue, needs a separate agreement with Mistral. Read the licence in the model repository before you serve it to third parties.
+
+**Does it work with the OpenAI API?** Yes: the backend speaks OpenAI chat, with images as `image_url` parts, tools (`tools`, `tool_choice`, `tool_calls`) and `reasoning_effort` in `extra_body`. Through InferenceKey the chat route needs a runtime newer than the current PyPI release (see the caution above).
+
+## Read more
+
+<LinkCard title="Full write-up: Mistral 5 Nano on one H100" href="https://inferencekey.com/research/mistral-5-nano-one-h100" description="The test, the back-office calls, the memory and speed numbers and what went wrong." />
+<LinkCard title="Video: the Mistral 5 Nano deploy test" href="https://www.youtube.com/watch?v=UI0eqd9xFGc" description="The invoice, the tool calls and the contract, with the numbers on screen." />
+<LinkCard title="Mistral 5 Nano Preview on Hugging Face" href="https://huggingface.co/mistralai/NemoChonk-Nano-95B-A7B-Preview" description="The authors' model card, weights and licence." />
