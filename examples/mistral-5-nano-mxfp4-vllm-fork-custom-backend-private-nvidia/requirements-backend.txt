@@ -1,0 +1,13 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker with uv into the
+# backend's own venv). The client side (main.py) uses requirements.txt.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The backend is a thin client of a local vLLM server. Mistral's vLLM fork
+# (torch 2.14.0, precompiled upstream kernels) goes into a SEPARATE venv that
+# setup() builds with uv while the weights download.
+uv
+
+# Weights download (63.3 GB in 4 shards); hf_xet makes it parallel.
+huggingface_hub[hf_xet]

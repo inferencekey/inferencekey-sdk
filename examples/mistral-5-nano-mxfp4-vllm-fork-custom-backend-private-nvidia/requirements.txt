@@ -1,0 +1,4 @@
+# Client side (main.py, publish.py). The SDK: pip install inferencekey
+# (or a local build: cd bindings/python && maturin develop --release).
+inferencekey
+requests

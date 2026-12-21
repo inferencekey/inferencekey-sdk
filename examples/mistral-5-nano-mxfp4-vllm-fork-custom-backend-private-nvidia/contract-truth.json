@@ -1,0 +1,26 @@
+{
+ "questions": [
+  "What is the cap on the Provider's total liability per Contract Year, and what is excluded from it?",
+  "How much notice is needed to terminate the agreement for convenience, and when can that notice not be served?",
+  "What credit does the Customer get for a late Shipment, and what is the maximum?"
+ ],
+ "expect": [
+  [
+   "1,850,000",
+   "1.85"
+  ],
+  [
+   "95",
+   "ninety-five"
+  ],
+  [
+   "0.35",
+   "7"
+  ]
+ ],
+ "sections": [
+  47,
+  88,
+  112
+ ]
+}

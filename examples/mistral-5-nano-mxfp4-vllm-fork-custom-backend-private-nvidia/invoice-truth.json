@@ -1,0 +1,33 @@
+{
+ "supplier": "Brisca Packaging S.L.",
+ "invoice_number": "BRP-2026-04817",
+ "invoice_date": "2026-12-03",
+ "due_date": "2027-01-02",
+ "purchase_order": "PO-55231",
+ "lines": [
+  {
+   "description": "Double-wall cardboard box 60x40x40",
+   "qty": 1200,
+   "unit_price": 1.85,
+   "amount": 2220.0
+  },
+  {
+   "description": "Stretch film roll 500 mm x 300 m",
+   "qty": 48,
+   "unit_price": 14.2,
+   "amount": 681.6
+  },
+  {
+   "description": "Pallet corner board 1200 mm",
+   "qty": 600,
+   "unit_price": 0.42,
+   "amount": 252.0
+  }
+ ],
+ "subtotal": 3153.6,
+ "vat_rate_percent": 21,
+ "vat": 662.26,
+ "total": 3815.86,
+ "currency": "EUR",
+ "iban": "ES91 2100 0418 4502 0005 1332"
+}
