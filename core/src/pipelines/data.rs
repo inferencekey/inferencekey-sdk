@@ -124,6 +124,9 @@ pub struct RerankResult {
 /// How long [`transcribe`] waits for an answer before it hedges the upload.
 pub const DEFAULT_HEDGE_AFTER: Duration = Duration::from_millis(1500);
 
+/// How long [`transcribe`] waits in total for an answer, both sends included.
+pub const DEFAULT_TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// The `response_format` values [`transcribe`] accepts: the JSON ones, since
 /// the result is decoded from a JSON body.
 const TRANSCRIPTION_FORMATS: [&str; 2] = ["json", "verbose_json"];
@@ -131,7 +134,8 @@ const TRANSCRIPTION_FORMATS: [&str; 2] = ["json", "verbose_json"];
 /// Inputs for [`transcribe`]. Not serde: the audio travels as raw bytes.
 ///
 /// `hedge_after` defaults to [`DEFAULT_HEDGE_AFTER`]; `None` or zero disables
-/// the hedge (a single send).
+/// the hedge (a single send). `timeout` defaults to
+/// [`DEFAULT_TRANSCRIBE_TIMEOUT`]; `None` waits with no limit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TranscribeParams {
     /// The audio file, byte for byte.
@@ -146,6 +150,8 @@ pub struct TranscribeParams {
     pub response_format: Option<String>,
     /// Resend on a new connection when no answer arrives within this delay.
     pub hedge_after: Option<Duration>,
+    /// Give up when no send has answered within this delay, hedge included.
+    pub timeout: Option<Duration>,
 }
 
 impl Default for TranscribeParams {
@@ -157,6 +163,7 @@ impl Default for TranscribeParams {
             language: None,
             response_format: None,
             hedge_after: Some(DEFAULT_HEDGE_AFTER),
+            timeout: Some(DEFAULT_TRANSCRIBE_TIMEOUT),
         }
     }
 }
@@ -255,6 +262,10 @@ pub async fn rerank(
 /// once more on a new connection ([`RawRequest::fresh_connection`]) and the
 /// first answer wins, success or error; the other send is dropped. A first
 /// send that fails before the delay is returned as is, never resent.
+///
+/// `params.timeout` bounds the whole wait, both sends included: when nothing
+/// has answered by then, both are dropped and the call fails with
+/// [`CoreError::Network`] (see [`transcription_timeout`]).
 pub async fn transcribe(
     http: &dyn HttpPort,
     base_url: &str,
@@ -290,7 +301,13 @@ pub async fn transcribe(
             fresh_connection,
         })
     };
-    let (outcome, attempts) = hedged(params.hedge_after, send).await;
+    let race = hedged(params.hedge_after, send);
+    let (outcome, attempts) = match params.timeout {
+        Some(limit) => tokio::time::timeout(limit, race)
+            .await
+            .map_err(|_| transcription_timeout(limit))?,
+        None => race.await,
+    };
     parse_transcription_result(&outcome?, workload_slug, attempts)
 }
 
@@ -657,6 +674,15 @@ fn parse_rerank_item(item: &Value) -> CoreResult<RerankItem> {
     })
 }
 
+/// The error of a transcription that got no answer within `limit`: a
+/// transport failure, since no response arrived.
+fn transcription_timeout(limit: Duration) -> CoreError {
+    CoreError::Network(format!(
+        "transcription got no answer within {} s",
+        limit.as_secs_f64()
+    ))
+}
+
 /// Decode a transcription response into a [`TranscriptionResult`].
 ///
 /// `text` is required. `language` only comes with `verbose_json`, and most
@@ -946,6 +972,31 @@ mod tests {
     }
 
     #[test]
+    fn transcribe_params_default_times_out_after_sixty_seconds() {
+        assert_eq!(
+            TranscribeParams::default().timeout,
+            Some(Duration::from_secs(60))
+        );
+    }
+
+    #[test]
+    fn transcription_timeout_names_the_limit() {
+        let cases = [
+            (Duration::from_secs(60), "within 60 s"),
+            (Duration::from_secs(1), "within 1 s"),
+            (Duration::from_millis(300), "within 0.3 s"),
+        ];
+        for (limit, want) in cases {
+            let err = transcription_timeout(limit);
+            assert!(matches!(err, CoreError::Network(_)), "{limit:?}");
+            assert_eq!(
+                err.to_string(),
+                format!("network error: transcription got no answer {want}")
+            );
+        }
+    }
+
+    #[test]
     fn build_transcription_body_lays_out_parts_with_bytes_intact() {
         // Non-UTF-8 bytes and a CRLF inside the audio must survive untouched.
         let file = [0u8, 255, 13, 10, 45, 45, 7];
@@ -1154,6 +1205,13 @@ mod tests {
             hedge_after,
             ..upload(b"RIFF....WAVE")
         };
+        run_transcribe_with(http, params).await
+    }
+
+    async fn run_transcribe_with(
+        http: &UploadHttp,
+        params: TranscribeParams,
+    ) -> CoreResult<TranscriptionResult> {
         transcribe(
             http,
             "http://localhost:1",
@@ -1230,6 +1288,47 @@ mod tests {
             assert_eq!((got.attempts, got.hedged), (1, false), "{hedge_after:?}");
             assert_eq!(http.sent().len(), 1, "{hedge_after:?}");
         }
+    }
+
+    #[tokio::test]
+    async fn transcribe_times_out_when_neither_send_answers() {
+        let limit = Duration::from_millis(600);
+        let http = UploadHttp::new(vec![Reply::Never, Reply::Never]);
+        let params = TranscribeParams {
+            hedge_after: Some(HEDGE),
+            timeout: Some(limit),
+            ..upload(b"RIFF....WAVE")
+        };
+        let started = std::time::Instant::now();
+        let err = run_transcribe_with(&http, params)
+            .await
+            .expect_err("timeout");
+        let elapsed = started.elapsed();
+
+        assert!(elapsed >= limit, "gave up early: {elapsed:?}");
+        assert!(
+            elapsed < limit + Duration::from_millis(500),
+            "too slow: {elapsed:?}"
+        );
+        assert!(matches!(err, CoreError::Network(_)));
+        assert!(err
+            .to_string()
+            .contains("transcription got no answer within 0.6 s"));
+        // The timeout bounds both sends: the hedge went out before it hit.
+        assert_eq!(http.sent().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn transcribe_timeout_does_not_cut_an_answer_in_time() {
+        let late = Reply::AnswerAfter(Duration::from_millis(200), json!({ "text": "hola" }));
+        let http = UploadHttp::new(vec![late]);
+        let params = TranscribeParams {
+            hedge_after: None,
+            timeout: Some(Duration::from_millis(600)),
+            ..upload(b"RIFF....WAVE")
+        };
+        let got = run_transcribe_with(&http, params).await.expect("result");
+        assert_eq!(got.text, "hola");
     }
 
     #[tokio::test]

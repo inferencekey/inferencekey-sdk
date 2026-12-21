@@ -455,6 +455,7 @@ class Endpoint:
         response_format: Optional[str] = None,
         hedge_after: Optional[float] = 1.5,
         filename: Optional[str] = None,
+        timeout: Optional[float] = 60.0,
     ) -> TranscriptionResult:
         """Transcribe an audio file (``/audio/transcriptions``).
 
@@ -467,7 +468,12 @@ class Endpoint:
         The upload is hedged: when no response arrives within ``hedge_after``
         seconds, the same upload is sent once more on a new connection and the
         first answer wins. That can cost a duplicate call. ``None`` or ``0``
-        disables it::
+        disables it.
+
+        ``timeout`` bounds the whole wait in seconds, both sends included;
+        when nothing has answered by then the call raises :class:`ApiError`
+        ("transcription got no answer within 60 s"). ``None`` waits with no
+        limit::
 
             out = ep.transcribe("meeting.wav", language="es")
             print(out.text, out.attempts, out.hedged)
@@ -484,6 +490,7 @@ class Endpoint:
             language,
             response_format,
             hedge_after,
+            timeout,
         )
         data = json.loads(raw)
         result = TranscriptionResult(

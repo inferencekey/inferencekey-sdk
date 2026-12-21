@@ -1,8 +1,9 @@
 """``Endpoint.transcribe`` against a local stdlib HTTP server.
 
 The server stands in for a gateway whose connection freezes: its first upload
-can stall for 30 s while later ones answer at once. A hedged upload must come
-back from the second send, on a new connection, well before the stall ends.
+(or every upload) can stall for 30 s while later ones answer at once. A hedged
+upload must come back from the second send, on a new connection, well before
+the stall ends; when every send stalls, the overall timeout ends the call.
 No network beyond 127.0.0.1.
 """
 
@@ -34,14 +35,16 @@ STALL_SECONDS = 30.0
 
 class _Gateway(ThreadingHTTPServer):
     """Answers every upload with a fixed transcription, after an optional
-    delay on the first request only, and records what it received."""
+    delay on the first request (or on every request with ``stall_all``), and
+    records what it received."""
 
     daemon_threads = True
     block_on_close = False
 
-    def __init__(self, first_delay: Optional[float]) -> None:
+    def __init__(self, first_delay: Optional[float], stall_all: bool = False) -> None:
         super().__init__(("127.0.0.1", 0), _Handler)
         self.first_delay = first_delay
+        self.stall_all = stall_all
         self.release = threading.Event()
         self.lock = threading.Lock()
         self.requests: List[dict] = []
@@ -66,7 +69,7 @@ class _Handler(BaseHTTPRequestHandler):
                     "body": body,
                 }
             )
-        if index == 0 and self.server.first_delay:
+        if (index == 0 or self.server.stall_all) and self.server.first_delay:
             self.server.release.wait(self.server.first_delay)
         payload = json.dumps({"text": f"hola mundo {index}"}).encode()
         try:
@@ -82,8 +85,8 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-def _serve(first_delay: Optional[float]) -> Iterator[_Gateway]:
-    server = _Gateway(first_delay)
+def _serve(first_delay: Optional[float], stall_all: bool = False) -> Iterator[_Gateway]:
+    server = _Gateway(first_delay, stall_all)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -160,6 +163,28 @@ def test_hedge_disabled_waits_for_the_first_send() -> None:
         out = _endpoint(server).transcribe(AUDIO, hedge_after=None)
         assert (out.text, out.attempts, out.hedged) == ("hola mundo 0", 1, False)
         assert len(server.requests) == 1
+
+
+def test_frozen_sends_end_at_the_timeout() -> None:
+    from inferencekey import ApiError
+
+    for server in _serve(STALL_SECONDS, stall_all=True):
+        started = time.monotonic()
+        with pytest.raises(ApiError, match="transcription got no answer within 1 s"):
+            _endpoint(server).transcribe(AUDIO, hedge_after=0.3, timeout=1)
+        elapsed = time.monotonic() - started
+
+        assert 1.0 <= elapsed < 2.0, elapsed
+        assert len(server.requests) == 2
+
+
+def test_invalid_timeout_is_a_validation_error(gateway: _Gateway) -> None:
+    from inferencekey import ValidationError
+
+    for timeout in (0, -1.0, float("nan")):
+        with pytest.raises(ValidationError, match="invalid timeout"):
+            _endpoint(gateway).transcribe(AUDIO, timeout=timeout)
+    assert gateway.requests == []
 
 
 def test_audio_upload_infers_name_and_content_type(tmp_path: Path) -> None:

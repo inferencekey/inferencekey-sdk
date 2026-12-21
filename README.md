@@ -206,6 +206,15 @@ first answer wins, so a single frozen connection no longer stalls the call.
 The hedge can cost a duplicate transcription; pass `hedge_after=None` to turn
 it off.
 
+`timeout` (60 seconds by default) bounds the whole call, both sends included:
+when nothing has answered by then, `transcribe` raises `ApiError`
+("transcription got no answer within 60 s"). `timeout=None` waits with no
+limit.
+
+For long audio, keep in mind that a hedge uploads the whole file a second
+time: raise `hedge_after` (and `timeout`) above the normal upload time, or turn
+the hedge off with `hedge_after=None`.
+
 Raw bytes are named after the format their first bytes show (WAV, MP3, Ogg,
 FLAC, M4A, WebM); pass `filename="clip.mp3"` to force the name and content type.
 

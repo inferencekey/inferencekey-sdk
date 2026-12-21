@@ -237,11 +237,12 @@ impl Client {
     }
 
     /// Transcribe an audio file, hedging the upload. `file` is the raw audio;
-    /// `hedge_after` is in seconds (`None` or `0` disables the hedge). Returns
-    /// a `TranscriptionResult` as JSON.
+    /// `hedge_after` is in seconds (`None` or `0` disables the hedge);
+    /// `timeout` bounds the whole wait in seconds, both sends included
+    /// (`None` waits with no limit). Returns a `TranscriptionResult` as JSON.
     #[pyo3(signature = (
         project_slug, workload_slug, api_key, file, filename, content_type,
-        language=None, response_format=None, hedge_after=None
+        language=None, response_format=None, hedge_after=None, timeout=None
     ))]
     #[allow(clippy::too_many_arguments)]
     fn transcribe(
@@ -256,6 +257,7 @@ impl Client {
         language: Option<String>,
         response_format: Option<String>,
         hedge_after: Option<f64>,
+        timeout: Option<f64>,
     ) -> PyResult<String> {
         let params = TranscribeParams {
             file: file.to_vec(),
@@ -264,6 +266,7 @@ impl Client {
             language,
             response_format,
             hedge_after: parse_hedge_after(hedge_after)?,
+            timeout: parse_timeout(timeout)?,
         };
         let result = py.allow_threads(|| {
             self.block_on(transcribe(
@@ -382,6 +385,19 @@ fn parse_hedge_after(seconds: Option<f64>) -> PyResult<Option<Duration>> {
         Some(secs) => Duration::try_from_secs_f64(secs)
             .map(|delay| Some(delay).filter(|delay| !delay.is_zero()))
             .map_err(|_| PyValueError::new_err(format!("invalid hedge_after: {secs}"))),
+    }
+}
+
+/// Map an overall timeout in seconds to a `Duration`: `None` means no limit;
+/// zero, a negative or a non-finite value is a `ValueError`.
+fn parse_timeout(seconds: Option<f64>) -> PyResult<Option<Duration>> {
+    match seconds {
+        None => Ok(None),
+        Some(secs) => Duration::try_from_secs_f64(secs)
+            .ok()
+            .filter(|limit| !limit.is_zero())
+            .map(Some)
+            .ok_or_else(|| PyValueError::new_err(format!("invalid timeout: {secs}"))),
     }
 }
 

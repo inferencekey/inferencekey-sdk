@@ -8,7 +8,7 @@ on PyPI; entries are listed newest first.
 ### Data plane
 
 - **New `Endpoint.transcribe(file, *, language=None, response_format=None,
-  hedge_after=1.5, filename=None)`** (Python, and `transcribe()` in the Rust
+  hedge_after=1.5, filename=None, timeout=60.0)`** (Python, and `transcribe()` in the Rust
   core) for speech-to-text workloads (`/audio/transcriptions`). `file` is a
   path or raw bytes; the file name and content type come from the path suffix
   (wav, mp3, ogg, flac, m4a, webm, else `application/octet-stream`). Raw bytes
@@ -27,6 +27,15 @@ on PyPI; entries are listed newest first.
   `ReqwestHttp::with_client` configures the pooled client only: the
   fresh-connection client is built with defaults, so the caller's timeouts or
   proxy do not reach the hedged resend.
+- **Overall timeout.** `timeout` (seconds, 60 by default; `TranscribeParams.timeout`,
+  `DEFAULT_TRANSCRIBE_TIMEOUT` in Rust) bounds the whole hedged wait, both
+  sends included. When nothing has answered by then both sends are dropped
+  and the call fails with `CoreError::Network` (`ApiError` in Python):
+  "transcription got no answer within 60 s". `None` waits with no limit;
+  zero, negative or non-finite values are a `ValidationError` in Python.
+- **Long audio:** a hedge uploads the whole file a second time, so raise
+  `hedge_after` (and `timeout`) above the normal upload time, or turn the
+  hedge off with `hedge_after=None`.
 - **`HttpPort::request_raw`** sends a raw byte body with an explicit content
   type; it defaults to `NotImplemented`, so existing ports keep compiling.
 - **Known gap:** transcription is Python and Rust only for now; the Node
