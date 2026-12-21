@@ -11,6 +11,7 @@
 #![allow(clippy::useless_conversion)]
 
 use std::sync::Arc;
+use std::time::Duration;
 
 #[cfg(feature = "backend-server")]
 mod backend_server;
@@ -22,9 +23,8 @@ use pyo3::prelude::*;
 use inferencekey_core::ports::http::HttpPort;
 use inferencekey_core::{
     delete as core_delete, embed, ensure, generate_text, generate_text_stream, readiness_events,
-    rerank, CoreError, CoreResult, EmbedParams, GenerateTextParams, OnDrift, ReadinessEvent,
-    RerankParams, ReqwestHttp,
-    TextChunk, WorkloadSpec,
+    rerank, transcribe, CoreError, CoreResult, EmbedParams, GenerateTextParams, OnDrift,
+    ReadinessEvent, ReqwestHttp, RerankParams, TextChunk, TranscribeParams, WorkloadSpec,
 };
 
 /// The native client: a base URL, the HTTP transport, and a blocking runtime.
@@ -235,6 +235,48 @@ impl Client {
         });
         result.map_err(map_core_error).and_then(to_json)
     }
+
+    /// Transcribe an audio file, hedging the upload. `file` is the raw audio;
+    /// `hedge_after` is in seconds (`None` or `0` disables the hedge). Returns
+    /// a `TranscriptionResult` as JSON.
+    #[pyo3(signature = (
+        project_slug, workload_slug, api_key, file, filename, content_type,
+        language=None, response_format=None, hedge_after=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn transcribe(
+        &self,
+        py: Python<'_>,
+        project_slug: &str,
+        workload_slug: &str,
+        api_key: &str,
+        file: &[u8],
+        filename: &str,
+        content_type: &str,
+        language: Option<String>,
+        response_format: Option<String>,
+        hedge_after: Option<f64>,
+    ) -> PyResult<String> {
+        let params = TranscribeParams {
+            file: file.to_vec(),
+            filename: filename.to_owned(),
+            content_type: content_type.to_owned(),
+            language,
+            response_format,
+            hedge_after: parse_hedge_after(hedge_after)?,
+        };
+        let result = py.allow_threads(|| {
+            self.block_on(transcribe(
+                self.port(),
+                &self.base_url,
+                project_slug,
+                workload_slug,
+                api_key,
+                params,
+            ))
+        });
+        result.map_err(map_core_error).and_then(to_json)
+    }
 }
 
 impl Client {
@@ -330,6 +372,17 @@ fn parse_json<T: serde::de::DeserializeOwned>(json: &str) -> PyResult<T> {
 fn to_json<T: serde::Serialize>(value: T) -> PyResult<String> {
     serde_json::to_string(&value)
         .map_err(|e| PyRuntimeError::new_err(format!("serialize failed: {e}")))
+}
+
+/// Map a hedge delay in seconds to a `Duration`: `None` or `0` disables the
+/// hedge; a negative or non-finite value is a `ValueError`.
+fn parse_hedge_after(seconds: Option<f64>) -> PyResult<Option<Duration>> {
+    match seconds {
+        None => Ok(None),
+        Some(secs) => Duration::try_from_secs_f64(secs)
+            .map(|delay| Some(delay).filter(|delay| !delay.is_zero()))
+            .map_err(|_| PyValueError::new_err(format!("invalid hedge_after: {secs}"))),
+    }
 }
 
 /// Map an `on_drift` wire string to the enum.

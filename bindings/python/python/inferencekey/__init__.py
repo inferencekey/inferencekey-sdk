@@ -50,6 +50,7 @@ from .types import (
     RerankResult,
     TextChunk,
     TextResult,
+    TranscriptionResult,
     WorkloadSpec,
 )
 
@@ -84,6 +85,7 @@ __all__ = [
     "EmbedResult",
     "RerankResult",
     "RerankItem",
+    "TranscriptionResult",
     "ManagementClient",
     "DataClient",
     "Endpoint",

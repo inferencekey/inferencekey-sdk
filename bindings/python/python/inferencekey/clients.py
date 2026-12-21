@@ -13,11 +13,12 @@ minimal and the public surface is typed.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
 import threading
 import time
-from typing import Callable, Iterator, List, Optional, Union
+from typing import Callable, Iterator, List, Optional, Tuple, Union
 
 from . import _inferencekey  # native extension
 from .enums import OnDrift
@@ -37,10 +38,24 @@ from .types import (
     RerankResult,
     TextChunk,
     TextResult,
+    TranscriptionResult,
     WorkloadSpec,
 )
 
 _DEFAULT_BASE_URL = "https://api.inferencekey.com"
+
+_log = logging.getLogger("inferencekey")
+
+#: MIME type of the audio file part, by file suffix (lowercase, with the dot).
+_AUDIO_CONTENT_TYPES = {
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+    ".m4a": "audio/mp4",
+    ".webm": "audio/webm",
+}
+_DEFAULT_AUDIO_CONTENT_TYPE = "application/octet-stream"
 
 
 def _resolve(explicit: Optional[str], env: str) -> Optional[str]:
@@ -415,6 +430,76 @@ class Endpoint:
             model=data["model"],
             raw=data.get("raw", {}),
         )
+
+    def transcribe(
+        self,
+        file: Union[str, "os.PathLike[str]", bytes],
+        *,
+        language: Optional[str] = None,
+        response_format: Optional[str] = None,
+        hedge_after: Optional[float] = 2.0,
+    ) -> TranscriptionResult:
+        """Transcribe an audio file (``/audio/transcriptions``).
+
+        ``file`` is a path (its suffix sets the file name and content type) or
+        the raw audio bytes. ``response_format`` is ``"json"`` or
+        ``"verbose_json"``.
+
+        The upload is hedged: when no response arrives within ``hedge_after``
+        seconds, the same upload is sent once more on a new connection and the
+        first answer wins. That can cost a duplicate call. ``None`` or ``0``
+        disables it::
+
+            out = ep.transcribe("meeting.wav", language="es")
+            print(out.text, out.attempts, out.hedged)
+        """
+        audio, filename, content_type = _audio_upload(file)
+        raw = _call(
+            self._native.transcribe,
+            self._project_slug,
+            self.workload_slug,
+            self._api_key,
+            audio,
+            filename,
+            content_type,
+            language,
+            response_format,
+            hedge_after,
+        )
+        data = json.loads(raw)
+        result = TranscriptionResult(
+            text=data["text"],
+            model=data["model"],
+            language=data.get("language"),
+            attempts=data.get("attempts", 1),
+            hedged=data.get("hedged", False),
+            raw=data.get("raw", {}),
+        )
+        if result.hedged:
+            _log.warning(
+                "transcription upload to %s got no response within %.1f s; "
+                "resent on a new connection (attempts=%d)",
+                self.workload_slug,
+                hedge_after,
+                result.attempts,
+            )
+        return result
+
+
+def _audio_upload(file: Union[str, "os.PathLike[str]", bytes]) -> Tuple[bytes, str, str]:
+    """Resolve ``file`` into (audio bytes, file name, content type).
+
+    A path is read from disk and named after itself; raw bytes are sent as
+    ``audio`` with the generic ``application/octet-stream`` type.
+    """
+    if isinstance(file, (bytes, bytearray, memoryview)):
+        return bytes(file), "audio", _DEFAULT_AUDIO_CONTENT_TYPE
+    path = os.fspath(file)
+    with open(path, "rb") as f:
+        audio = f.read()
+    filename = os.path.basename(path)
+    suffix = os.path.splitext(filename)[1].lower()
+    return audio, filename, _AUDIO_CONTENT_TYPES.get(suffix, _DEFAULT_AUDIO_CONTENT_TYPE)
 
 
 def _drop_none(d: dict) -> dict:

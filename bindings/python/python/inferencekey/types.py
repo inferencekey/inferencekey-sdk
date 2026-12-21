@@ -132,6 +132,23 @@ class RerankResult:
     raw: Dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class TranscriptionResult:
+    """A transcription result from :meth:`Endpoint.transcribe`.
+
+    ``attempts`` is how many times the upload was sent (1 or 2) and ``hedged``
+    whether the second, hedged send on a new connection happened. ``language``
+    is set only when the server reports it (``response_format="verbose_json"``).
+    """
+
+    text: str
+    model: str
+    language: Optional[str] = None
+    attempts: int = 1
+    hedged: bool = False
+    raw: Dict[str, Any] = field(default_factory=dict)
+
+
 def _wire(value: Any) -> Any:
     """Render an enum (or str) to its wire string; pass ``None`` through."""
     if value is None:

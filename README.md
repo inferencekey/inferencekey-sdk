@@ -187,6 +187,25 @@ console.log(out.text); // generated text
 → Full walkthrough: [Quickstart](https://docs.inferencekey.com/en/quickstart/tokens/) ·
 runnable code in [`examples/`](./examples/)
 
+### Transcribe audio
+
+A speech-to-text workload (Whisper and the like) takes an audio file through
+`Endpoint.transcribe` (Python and the Rust core for now):
+
+```python
+ep = data.endpoint("whisper-large-v3-turbo", api_key="ik_live_...")
+out = ep.transcribe("meeting.wav", language="es")  # a path or raw bytes
+
+print(out.text)
+print(out.attempts, out.hedged)  # 1 False, unless the upload was hedged
+```
+
+The upload is hedged: when no response arrives within `hedge_after` seconds
+(2.0 by default), the same file is sent once more on a new connection and the
+first answer wins, so a single frozen connection no longer stalls the call.
+The hedge can cost a duplicate transcription; pass `hedge_after=None` to turn
+it off.
+
 ## Backends
 
 Pick the serving engine with the `backend` field. The platform handles placement —
