@@ -21,9 +21,13 @@ import pytest
 pytest.importorskip("inferencekey._inferencekey")
 
 from inferencekey import DataClient, TranscriptionResult  # noqa: E402
-from inferencekey.clients import _audio_upload  # noqa: E402
+from inferencekey.clients import _audio_upload, _sniff_audio_filename  # noqa: E402
 
+#: Bytes of no known audio format (the WAVE tag is not at offset 8).
 AUDIO = b"RIFF\x00\xff\r\n--WAVEfmt "
+
+#: The start of a real WAV file: RIFF, size, WAVE, then the fmt chunk.
+WAV = b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00"
 
 STALL_SECONDS = 30.0
 
@@ -117,7 +121,7 @@ def test_frozen_first_upload_is_hedged(
     elapsed = time.monotonic() - started
 
     assert isinstance(out, TranscriptionResult)
-    assert elapsed < 2.5, elapsed
+    assert elapsed < 2.0, elapsed
     assert out.text == "hola mundo 1"
     assert out.hedged is True
     assert out.attempts == 2
@@ -174,6 +178,50 @@ def test_audio_upload_infers_name_and_content_type(tmp_path: Path) -> None:
         assert _audio_upload(path) == (AUDIO, name, content_type)
         assert _audio_upload(str(path)) == (AUDIO, name, content_type)
     assert _audio_upload(AUDIO) == (AUDIO, "audio", "application/octet-stream")
+
+
+def test_audio_upload_filename_overrides_name_and_content_type(tmp_path: Path) -> None:
+    path = tmp_path / "clip.wav"
+    path.write_bytes(WAV)
+    assert _audio_upload(path, "take.mp3") == (WAV, "take.mp3", "audio/mpeg")
+    assert _audio_upload(WAV, "take.flac") == (WAV, "take.flac", "audio/flac")
+    assert _audio_upload(AUDIO, "take") == (AUDIO, "take", "application/octet-stream")
+    assert _audio_upload(WAV) == (WAV, "audio.wav", "audio/wav")
+
+
+def test_sniff_audio_filename_by_magic_bytes() -> None:
+    cases = {
+        WAV: "audio.wav",
+        b"ID3\x04\x00\x00\x00\x00\x00\x00": "audio.mp3",
+        b"\xff\xfb\x90\x64\x00": "audio.mp3",
+        b"\xff\xf3\x90\x64\x00": "audio.mp3",
+        b"\xff\xf2\x90\x64\x00": "audio.mp3",
+        b"OggS\x00\x02\x00\x00": "audio.ogg",
+        b"fLaC\x00\x00\x00\x22": "audio.flac",
+        b"\x00\x00\x00\x20ftypM4A \x00\x00": "audio.m4a",
+        b"\x1a\x45\xdf\xa3\x9f\x42\x86\x81": "audio.webm",
+        AUDIO: "audio",
+        b"RIFF\x24\x00\x00\x00AVI LIST": "audio",
+        b"\xff\xd8\xff\xe0": "audio",
+        b"ftyp": "audio",
+        b"": "audio",
+    }
+    for audio, name in cases.items():
+        assert _sniff_audio_filename(audio) == name, audio
+
+
+def test_wav_bytes_are_sent_as_audio_wav(gateway: _Gateway) -> None:
+    _endpoint(gateway).transcribe(WAV)
+
+    (request,) = gateway.requests
+    assert b'name="file"; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n' + WAV in request["body"]
+
+
+def test_filename_keyword_reaches_the_server(gateway: _Gateway) -> None:
+    _endpoint(gateway).transcribe(AUDIO, filename="note.ogg")
+
+    (request,) = gateway.requests
+    assert b'name="file"; filename="note.ogg"\r\nContent-Type: audio/ogg\r\n\r\n' + AUDIO in request["body"]
 
 
 def test_invalid_response_format_is_a_validation_error(gateway: _Gateway) -> None:

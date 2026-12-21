@@ -57,6 +57,22 @@ _AUDIO_CONTENT_TYPES = {
 }
 _DEFAULT_AUDIO_CONTENT_TYPE = "application/octet-stream"
 
+#: Name for raw audio bytes whose format is not recognised.
+_DEFAULT_AUDIO_FILENAME = "audio"
+
+#: First bytes of each audio container (offset, magic, file name), checked in
+#: order. Servers infer the format from the file name, so raw bytes get one.
+_AUDIO_MAGIC = (
+    (0, b"ID3", "audio.mp3"),
+    (0, b"\xff\xfb", "audio.mp3"),
+    (0, b"\xff\xf3", "audio.mp3"),
+    (0, b"\xff\xf2", "audio.mp3"),
+    (0, b"OggS", "audio.ogg"),
+    (0, b"fLaC", "audio.flac"),
+    (4, b"ftyp", "audio.m4a"),
+    (0, b"\x1a\x45\xdf\xa3", "audio.webm"),
+)
+
 
 def _resolve(explicit: Optional[str], env: str) -> Optional[str]:
     """Explicit value wins over the environment variable."""
@@ -437,13 +453,16 @@ class Endpoint:
         *,
         language: Optional[str] = None,
         response_format: Optional[str] = None,
-        hedge_after: Optional[float] = 2.0,
+        hedge_after: Optional[float] = 1.5,
+        filename: Optional[str] = None,
     ) -> TranscriptionResult:
         """Transcribe an audio file (``/audio/transcriptions``).
 
         ``file`` is a path (its suffix sets the file name and content type) or
-        the raw audio bytes. ``response_format`` is ``"json"`` or
-        ``"verbose_json"``.
+        the raw audio bytes (the format is detected from the first bytes:
+        wav, mp3, ogg, flac, m4a, webm). ``filename`` overrides the file name
+        sent, and its suffix sets the content type. ``response_format`` is
+        ``"json"`` or ``"verbose_json"``.
 
         The upload is hedged: when no response arrives within ``hedge_after``
         seconds, the same upload is sent once more on a new connection and the
@@ -453,7 +472,7 @@ class Endpoint:
             out = ep.transcribe("meeting.wav", language="es")
             print(out.text, out.attempts, out.hedged)
         """
-        audio, filename, content_type = _audio_upload(file)
+        audio, filename, content_type = _audio_upload(file, filename)
         raw = _call(
             self._native.transcribe,
             self._project_slug,
@@ -469,8 +488,8 @@ class Endpoint:
         data = json.loads(raw)
         result = TranscriptionResult(
             text=data["text"],
-            model=data["model"],
             language=data.get("language"),
+            model=data["model"],
             attempts=data.get("attempts", 1),
             hedged=data.get("hedged", False),
             raw=data.get("raw", {}),
@@ -486,20 +505,48 @@ class Endpoint:
         return result
 
 
-def _audio_upload(file: Union[str, "os.PathLike[str]", bytes]) -> Tuple[bytes, str, str]:
+def _audio_upload(
+    file: Union[str, "os.PathLike[str]", bytes], filename: Optional[str] = None
+) -> Tuple[bytes, str, str]:
     """Resolve ``file`` into (audio bytes, file name, content type).
 
-    A path is read from disk and named after itself; raw bytes are sent as
-    ``audio`` with the generic ``application/octet-stream`` type.
+    A path is read from disk and named after itself; raw bytes are named after
+    the format their first bytes show (see :func:`_sniff_audio_filename`). An
+    explicit ``filename`` wins in both cases. The content type follows the
+    suffix of the chosen name.
     """
     if isinstance(file, (bytes, bytearray, memoryview)):
-        return bytes(file), "audio", _DEFAULT_AUDIO_CONTENT_TYPE
-    path = os.fspath(file)
-    with open(path, "rb") as f:
-        audio = f.read()
-    filename = os.path.basename(path)
+        audio = bytes(file)
+        name = _sniff_audio_filename(audio)
+    else:
+        path = os.fspath(file)
+        with open(path, "rb") as f:
+            audio = f.read()
+        name = os.path.basename(path)
+    if filename is not None:
+        name = filename
+    return audio, name, _audio_content_type(name)
+
+
+def _audio_content_type(filename: str) -> str:
+    """MIME type for an audio file name, by its suffix."""
     suffix = os.path.splitext(filename)[1].lower()
-    return audio, filename, _AUDIO_CONTENT_TYPES.get(suffix, _DEFAULT_AUDIO_CONTENT_TYPE)
+    return _AUDIO_CONTENT_TYPES.get(suffix, _DEFAULT_AUDIO_CONTENT_TYPE)
+
+
+def _sniff_audio_filename(audio: bytes) -> str:
+    """Name raw audio bytes after their container format.
+
+    Pure: looks only at the first bytes. ``RIFF....WAVE`` is WAV, ``ID3`` or
+    an MPEG frame sync is MP3, ``OggS`` Ogg, ``fLaC`` FLAC, ``ftyp`` at offset
+    4 M4A, the EBML header WebM. Anything else stays ``audio``.
+    """
+    if audio[:4] == b"RIFF" and audio[8:12] == b"WAVE":
+        return "audio.wav"
+    for offset, magic, name in _AUDIO_MAGIC:
+        if audio[offset : offset + len(magic)] == magic:
+            return name
+    return _DEFAULT_AUDIO_FILENAME
 
 
 def _drop_none(d: dict) -> dict:

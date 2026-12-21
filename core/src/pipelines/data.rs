@@ -122,7 +122,7 @@ pub struct RerankResult {
 }
 
 /// How long [`transcribe`] waits for an answer before it hedges the upload.
-pub const DEFAULT_HEDGE_AFTER: Duration = Duration::from_secs(2);
+pub const DEFAULT_HEDGE_AFTER: Duration = Duration::from_millis(1500);
 
 /// The `response_format` values [`transcribe`] accepts: the JSON ones, since
 /// the result is decoded from a JSON body.
@@ -938,10 +938,10 @@ mod tests {
     }
 
     #[test]
-    fn transcribe_params_default_hedges_after_two_seconds() {
+    fn transcribe_params_default_hedges_after_one_and_a_half_seconds() {
         assert_eq!(
             TranscribeParams::default().hedge_after,
-            Some(Duration::from_secs(2))
+            Some(Duration::from_millis(1500))
         );
     }
 

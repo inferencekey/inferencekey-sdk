@@ -142,8 +142,8 @@ class TranscriptionResult:
     """
 
     text: str
+    language: Optional[str]
     model: str
-    language: Optional[str] = None
     attempts: int = 1
     hedged: bool = False
     raw: Dict[str, Any] = field(default_factory=dict)

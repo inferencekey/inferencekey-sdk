@@ -8,10 +8,13 @@ on PyPI; entries are listed newest first.
 ### Data plane
 
 - **New `Endpoint.transcribe(file, *, language=None, response_format=None,
-  hedge_after=2.0)`** (Python, and `transcribe()` in the Rust core) for
-  speech-to-text workloads (`/audio/transcriptions`). `file` is a path or raw
-  bytes; the file name and content type come from the path suffix (wav, mp3,
-  ogg, flac, m4a, webm, else `application/octet-stream`). `response_format`
+  hedge_after=1.5, filename=None)`** (Python, and `transcribe()` in the Rust
+  core) for speech-to-text workloads (`/audio/transcriptions`). `file` is a
+  path or raw bytes; the file name and content type come from the path suffix
+  (wav, mp3, ogg, flac, m4a, webm, else `application/octet-stream`). Raw bytes
+  are named after the format their first bytes show (`audio.wav`,
+  `audio.mp3`, ..., else `audio`), and `filename=` overrides the name and,
+  through its suffix, the content type. `response_format`
   takes `json` or `verbose_json`. Returns a `TranscriptionResult` with `text`,
   `language`, `model`, `attempts` and `hedged`.
 - **Hedged upload.** When no response arrives within `hedge_after` seconds,
@@ -20,7 +23,10 @@ on PyPI; entries are listed newest first.
   other send is dropped. A fast failure is not resent and there are never more
   than two sends. Each hedge logs a warning (`tracing` in Rust, the
   `inferencekey` logger in Python). The hedge can cost a duplicate call;
-  `hedge_after=None` (or `0`) turns it off.
+  `hedge_after=None` (or `0`) turns it off. In Rust, a client passed to
+  `ReqwestHttp::with_client` configures the pooled client only: the
+  fresh-connection client is built with defaults, so the caller's timeouts or
+  proxy do not reach the hedged resend.
 - **`HttpPort::request_raw`** sends a raw byte body with an explicit content
   type; it defaults to `NotImplemented`, so existing ports keep compiling.
 - **Known gap:** transcription is Python and Rust only for now; the Node

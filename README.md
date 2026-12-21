@@ -201,10 +201,13 @@ print(out.attempts, out.hedged)  # 1 False, unless the upload was hedged
 ```
 
 The upload is hedged: when no response arrives within `hedge_after` seconds
-(2.0 by default), the same file is sent once more on a new connection and the
+(1.5 by default), the same file is sent once more on a new connection and the
 first answer wins, so a single frozen connection no longer stalls the call.
 The hedge can cost a duplicate transcription; pass `hedge_after=None` to turn
 it off.
+
+Raw bytes are named after the format their first bytes show (WAV, MP3, Ogg,
+FLAC, M4A, WebM); pass `filename="clip.mp3"` to force the name and content type.
 
 ## Backends
 
