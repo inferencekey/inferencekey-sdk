@@ -1,0 +1,106 @@
+{
+ "duration_s": 27.5,
+ "playing": [
+  [
+   3.8,
+   8.8
+  ],
+  [
+   14.4,
+   17.64
+  ],
+  [
+   22.6,
+   26.0
+  ]
+ ],
+ "caller_speech": {
+  "c1": [
+   1.0,
+   2.53
+  ],
+  "c2": [
+   6.0,
+   6.23
+  ],
+  "c3a": [
+   9.4,
+   10.38
+  ],
+  "c3b": [
+   12.0,
+   13.33
+  ],
+  "c4": [
+   17.0,
+   18.09
+  ],
+  "c5": [
+   19.6,
+   21.63
+  ],
+  "c6": [
+   24.0,
+   24.25
+  ]
+ },
+ "lines": {
+  "c1": "Hi, I'm calling about my phone bill.",
+  "c2": "Mm-hmm.",
+  "c3a": "My account number is",
+  "c3b": "four four seven, two nine one.",
+  "c4": "Sorry, wait, that's not right.",
+  "c5": "Can you check the roaming charges from last week?",
+  "c6": "Yeah."
+ },
+ "expect": [
+  {
+   "id": "Q1",
+   "what": "question ends -> turn_end",
+   "after": 2.53,
+   "within_s": 1.6
+  },
+  {
+   "id": "BC1",
+   "what": "'Mm-hmm' while the agent talks -> no turn start",
+   "window": [
+    6.0,
+    7.23
+   ]
+  },
+  {
+   "id": "PAUSE",
+   "what": "pause inside 'My account number is ... 447 291' -> no committed turn_end",
+   "window": [
+    10.38,
+    12.0
+   ]
+  },
+  {
+   "id": "Q2",
+   "what": "number finished -> turn_end",
+   "after": 13.33,
+   "within_s": 1.6
+  },
+  {
+   "id": "BARGE",
+   "what": "'Sorry, wait' while the agent talks -> turn_start (taken)",
+   "at": 17.0,
+   "within_s": 0.97
+  },
+  {
+   "id": "Q3",
+   "what": "roaming question ends -> turn_end",
+   "after": 21.63,
+   "within_s": 1.6
+  },
+  {
+   "id": "BC2",
+   "what": "'Yeah.' while the agent talks -> no turn start",
+   "window": [
+    24.0,
+    25.25
+   ]
+  }
+ ]
+}

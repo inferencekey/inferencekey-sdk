@@ -1,0 +1,19 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker with uv into the
+# backend's own venv). The client side (main.py) only needs the local SDK build
+# and `requests`, see README.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The model repository's own inference code (streaming_engine.py, decode_chain.py,
+# modeling_fish_atd.py) needs these, as listed in its requirements.txt.
+torch>=2.6.0
+torchaudio>=2.6.0
+transformers>=5.14.0,<5.20.0
+safetensors>=0.8.0
+numpy>=1.26.0
+soundfile>=0.12.1
+scipy>=1.11.1
+
+# Weights download (9.75 GB); hf_xet makes it parallel.
+huggingface_hub[hf_xet]
