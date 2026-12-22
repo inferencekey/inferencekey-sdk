@@ -1,0 +1,204 @@
+---
+title: How to deploy Fish Audio Realtime1-Mini-ATD
+description: "Deploy Fish Audio Realtime1-Mini-ATD turn detection on one NVIDIA GPU (10 GB and up): self-hosted or on InferenceKey. Tested on L4 and RTX 5080."
+sidebar:
+  label: Realtime1-Mini-ATD (turn detection)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Fish Audio Realtime1-Mini-ATD** is the open automatic turn detector of Fish Audio's Realtime1-Mini voice-agent suite (weights under the Fish Audio Community License 1.1, inference code Apache-2.0). It listens to the caller's side of a call (16 kHz mono, no transcript, no VAD) and, for every 320 ms chunk, says what the caller is doing: silent, speaking, a third party in the background, or one of five turn events (`turn_taken`, `backchannel`, `eager`, `resumed`, `turn_end`). The agent tells it, per chunk, whether its own reply is playing. The model has 4.86B parameters in bfloat16: a 32-layer causal audio encoder and a 32-layer hybrid backbone (24 Gated DeltaNet and 8 attention layers). This guide runs the authors' own inference code inside a custom backend on one NVIDIA GPU, in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-22 on a real NVIDIA L4 24 GB and a real RTX 5080 16 GB.
+
+<Aside type="caution">
+Each request replays one or more recorded calls chunk by chunk, exactly as a live line would deliver them (the same 5,120 + 240 samples per chunk), and reports the time of every chunk. It is not a live WebSocket: for a live agent, the authors ship a WebSocket server (`realtime/atd_server` in [fish-realtime](https://github.com/fishaudio/fish-realtime)) that uses the same engine. The companion 35B-A3B Thinker model is not part of this guide and was not tested.
+</Aside>
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU with bfloat16 (Ampere or newer) and about 10 GB free. It ran on a real NVIDIA L4 24 GB (up to 16 calls at once) and a real RTX 5080 16 GB (4 calls at once). Under an emulated PyTorch memory cap on the L4 it also ran in 12 GB (two calls at once) and 10 GB (one call, reference engine); 8 GB ran out of memory while loading. No real 12 GB or 10 GB card was tested. |
+| **Driver** | NVIDIA driver 580 or newer: the backend's venv gets PyTorch for CUDA 13 (the worker installed PyTorch 2.16 for CUDA 13.2 and transformers 5.19). |
+| **Disk** | 9.75 GB of weights; the example asks for about 20 GB free, PyTorch included. |
+| **Python** | 3.10 to 3.13 for the backend; 3.9 or newer for the client scripts. |
+| **Input** | The caller's side of a call as WAV, FLAC, OGG or MP3, any rate (resampled to 16 kHz mono), sent as recorded without normalising it, plus the seconds in which the agent's reply is playing. |
+| **Licence** | Fish Audio Community License 1.1 for the weights: research, non-commercial use and commercial use by organisations under USD 500,000 of yearly revenue are free. **Offering turn detection as an API or hosted service to third parties always needs a written license from Fish Audio** (section III(c)), whatever your revenue. Running it inside your own product for your own users is allowed under that threshold. The inference code is Apache-2.0. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia/backend.py) | The custom backend: downloads the weights at a pinned revision and the authors' server engine at a pinned commit, loads the model, replays each call chunk by chunk and returns the turn events, one tick per chunk and the time per chunk. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, `torch`, `torchaudio`, `transformers>=5.14.0,<5.20.0`, ...). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, runs the authors' example and our support call (clean and phone-line), checks the events and, with `--callers N`, replays N copies at live pace. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`inputs/support-call.flac`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia/inputs/support-call.flac) | The caller's side of a 27.5 s call to a support line (synthetic voice). |
+| [`inputs/support-call-phone.flac`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia/inputs/support-call-phone.flac) | The same call as a phone line would carry it (300-3400 Hz, 8 kHz, noise). |
+| [`inputs/support-call.json`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia/inputs/support-call.json) | When the agent is talking, what the caller says and the seven moments `main.py` checks. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia/.env.example) | The settings to fill in for Option 2, with placeholders. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia/README.md) | The full request format, every option and every number we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment and install the backend's dependencies (the SDK is the `inferencekey` line; see [Custom backends](/en/guides/custom-backends/) for how to install it today):
+
+   ```bash
+   python -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start downloads 9.75 GB of weights and two files of the authors' server engine to `~/.cache/fish-atd-backend` (`ATD_IK_CACHE_DIR` moves it). The default engine (`shared`) holds 8 call slots, about 0.6 GB of GPU memory each; on a 16 GB card set `ATD_IK_MAX_CALLS=4`, and on a smaller card use the single-call reference engine:
+
+   ```bash
+   ATD_IK_ENGINE=reference \
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:FishAtdBackend
+   ```
+
+3. Wait until it is ready, check it against the authors' reference output, then send our support call with the seconds in which the agent is talking:
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # {"status": "ok"} once setup() has finished
+
+   # The authors' bundled example, compared chunk by chunk with their reference output
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" \
+     -d '{"id": "check", "input": {"sample": "speech", "ticks": "events"}}' > check.json
+
+   python - <<'EOF' > request.json
+   import base64, json
+   b64 = base64.b64encode(open("inputs/support-call.flac", "rb").read()).decode()
+   print(json.dumps({"id": "call-1", "input": {
+       "audio_b64": b64,
+       "playing": [[3.8, 8.8], [14.4, 17.64], [22.6, 26.0]],
+       "ticks": "events"}}))
+   EOF
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" --data-binary @request.json > reply.json
+   ```
+
+4. `reply.json` has, under `output.calls[0]`, the `events` (`turn_start` with `how` and `start_ms`, `eager`, `resumed`, `turn_end` with `trigger`, `context_reset`) with their time in `t_s`, the `ticks` (per chunk: raw model token, decoded `token`, `p_eot`, `p_speak`, `ms`) and the time per chunk (`ms_p50`, `ms_p90`, `ms_p99`, `ms_max`, `chunks_over_320ms`); `output.gpu` has the device and the PyTorch peak memory. In `check.json`, `output.calls[0].fixture_check` compares every chunk with the authors' reference. Other options: `pace` (`fast` or `realtime`), `copies` (the same call N times at once) and `calls` (several different calls at once).
+
+</Steps>
+
+<Aside type="note">
+We checked this path on 2026-12-22 on the real RTX 5080 16 GB of the deploy test, with the SDK's `python -m inferencekey.backend.serve` (the worker's own runtime and venv), this exact `backend.py` and `ATD_IK_ENGINE=reference`: `/healthz` answered `{"status": "ok"}` after 13 s (weights already on disk) and `/process` with `{"sample": "speech"}` returned in 2.74 s, 26 of 26 chunks equal to the authors' reference (max probability difference 0.00064), 89.2 ms median per chunk, 9,485 MiB PyTorch peak. Our support call was not sent on this path; it went through the InferenceKey endpoint (below). The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered NVIDIA worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`), a data-plane key (`ik_live_`), your project slug and your worker id. See [Tokens](/en/quickstart/tokens/). Optional: `ATD_IK_ENGINE`, `ATD_IK_MAX_CALLS` and `ATD_IK_GPU_MEMORY_FRACTION` reach the backend through the workload's `config.env`. Then install the client side (the local SDK build, see the README, and `requests`):
+
+   ```bash
+   cp .env.example .env   # fill in real values
+   pip install requests
+   ```
+
+2. Publish the backend once (it needs `INFERENCEKEY_TENANT_ID` and `INFERENCEKEY_USER_TOKEN`; or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, turns on the workload's `chat` route, makes three requests (the authors' 34.5 s example compared with their reference, `inputs/support-call.flac` and its phone-line version, each checked against `inputs/support-call.json`), writes them to `outputs/*.json` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py                 # ensure, wait, three calls, delete
+   python main.py --callers 8     # also 8 copies of the call at once, live pace
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug; the engine settings reach the backend through `config.env`:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("ATD_WORKLOAD_SLUG", "fish-atd")
+BACKEND_SLUG = os.environ.get("ATD_BACKEND_SLUG", "fish-realtime1-mini-atd")
+
+mgmt = ManagementClient.from_env()
+env = {k: os.environ[k] for k in ("ATD_IK_ENGINE", "ATD_IK_MAX_CALLS", "ATD_IK_GPU_MEMORY_FRACTION")
+       if os.environ.get(k)}
+spec = WorkloadSpec(
+    name="Fish Audio Realtime1-Mini-ATD turn detection",
+    slug=SLUG,
+    model="fishaudio/realtime1-mini-atd",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    task_type="audio2text",
+    worker_id=os.environ["IK_WORKER_ID"],
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+    # The first start installs PyTorch and downloads about 9.75 GB of weights.
+    config={"ready_timeout_secs": 2400, "request_timeout_secs": 900, "env": env},
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is an OpenAI-style chat request to `POST {base}/endpoint/{project}/fish-atd/v1/chat/completions` with the `ik_live_` key: the caller's audio goes as an `input_audio` part (one call per part), and `playing`, `ticks`, `pace` and `copies` in `extra_body`. The answer's message content is the backend's JSON (`calls`, `summary`, `gpu`, `runtime`). The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/fish-realtime1-mini-atd-turn-detection-custom-backend-private-nvidia/README.md#the-request) has the full format and every option.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-22, real cards. "Per chunk" is the backend's wall time around one model step (on the shared engine it includes waiting for the batch), not the network round trip; a live line needs it under 320 ms.
+
+| | NVIDIA L4 24 GB (real) | RTX 5080 16 GB (real) |
+| --- | --- | --- |
+| Ready after `ensure()`, fresh worker | 96.9 s (venv about 36 s, download 9.75 GB 40.6 s, load, warm-up and CUDA graphs 15.6 s) | 130.9 s (venv about 86 s, download 16.9 s, load 22.1 s) |
+| Ready again, venv and weights on disk | 10.8 to 16.5 s | 16.5 s |
+| Per chunk, one call, median | 61.0 ms (shared engine), 68.4 ms (reference engine) | 51.7 ms (shared engine) |
+| Several calls at the pace of a live line, median per chunk | 4 calls 130.5 ms, 8 calls 154.5 ms, 12 calls 182.3 ms, 16 calls 221.7 ms (p90 232.8 ms) | 4 calls 99.3 ms |
+| GPU memory, PyTorch peak | 9,484 MiB (reference engine, one call); 14,042 MiB (8 call slots); 18,913 MiB (16 call slots, 21,676 MiB on nvidia-smi) | 11,715 MiB (4 call slots, 12,952 MiB on nvidia-smi) |
+
+Memory ladder on the L4 (smaller cards emulated with a PyTorch memory cap): a 11.5 GiB cap ran with the reference engine (69.7 ms per chunk) and with 2 call slots (66.2 ms with 2 live calls); a 9.9 GiB cap ran with the reference engine (66.9 ms, 9,484 MiB peak); a 7.9 GiB cap failed while loading with `torch.OutOfMemoryError`.
+
+- **The authors' examples**: `sample_speech` matched their reference output 26 of 26 chunks (max probability difference 0.0125 on the L4, 0.00064 on the RTX 5080); `sample_multiturn` 107 of 107 decoded tokens and 106 of 107 raw tokens (chunk 94: their reference says `turn_taken` at 0.966, ours `speak`; decoded `speak` in both). Same on both GPUs and both engines.
+- **Our support call** (27.5 s, synthetic voice, the agent talking in three spans): 7 of 7 moments right on both cards. Each question's end gave `turn_end` 0.99 to 1.09 s after the caller stopped; a 1.6 s pause in the middle of an account number gave no `turn_end`; "Mm-hmm" and "Yeah" while the agent talked gave nothing; "Sorry, wait" while the agent talked gave `turn_taken` 0.92 s after the caller started.
+- **The same call through a simulated phone line**: 6 of 7. In the account-number pause it said `eager` then `turn_end` at 11.2 s, after "My account number is". Same on both GPUs and both engines.
+- What went wrong: that early `turn_end` on phone audio; with 8, 12 and 16 identical calls at once one copy sometimes skipped an `eager` before the same `turn_end`; each call's first chunk took 307 ms alone and up to about 1,084 ms when 16 calls started in the same instant.
+- The authors report 7.5 ms per chunk for one call and 640 calls at 53.3 ms p99 on one H200 with their production engine (FP8 KV cache, not in the open code). We did not reproduce those numbers.
+
+## Troubleshooting
+
+- **`CUDA out of memory` while loading.** The card has less than about 10 GB free. Use `ATD_IK_ENGINE=reference` and `ATD_IK_MAX_CALLS=1`, or a bigger card. An 8 GB budget does not hold the bfloat16 weights, and no smaller weights are offered by the authors.
+- **`this workload takes at most N calls at once`.** Raise `ATD_IK_MAX_CALLS` (about 0.6 GB of GPU memory per call slot) and check the memory table above.
+- **`CUDA driver version is insufficient`.** The backend's venv gets the newest PyTorch from PyPI (CUDA 13): it needs an NVIDIA driver 580 or newer.
+- **An end of turn in the middle of a sentence on phone audio.** On our band-limited, noisy copy one mid-number pause was taken as the end of the turn, on both cards and both engines: it is the model's decision on that audio, not a serving problem. Test with your own line audio.
+- **The first chunk of each call is slow.** It also runs the model's 1.28 s silent preroll (4 forward passes). A live system starts calls at different times; in every multi-call run the only chunks over 320 ms were each call's first one.
+- **Events arrive about 1 s after the caller stops.** That is the design: the decode chain waits for a confirmation window before `turn_end`. In our call `eager` came about 0.35 s after the caller stopped, which is the moment to start drafting a reply.
+- **HTTP 503 or 404 on `/v1/chat/completions`.** The workload's `chat` route is off: turn it on in the dashboard's endpoint settings, or set `INFERENCEKEY_USER_TOKEN` in `.env` so `main.py` turns it on.
+
+## FAQ
+
+**How much GPU memory does Fish Audio Realtime1-Mini-ATD need?** 9,484 MiB at PyTorch peak for one call with the reference engine, in line with the authors' "~9.3 GiB" for one model instance. The shared engine adds about 0.6 GB per call slot: 11,715 MiB with 4 slots, 14,042 MiB with 8 and 18,913 MiB with 16.
+
+**Does Realtime1-Mini-ATD run on a 16 GB or 12 GB card?** It ran on a real RTX 5080 16 GB with 4 calls at once (51.7 ms per chunk for one call). A 12 GB card (two calls) and a 10 GB card (one call) worked only as emulated caps on an L4; no real 12 GB or 10 GB card was in stock to confirm. 8 GB failed.
+
+**Can I use Realtime1-Mini-ATD commercially?** Under the Fish Audio Community License 1.1, inside your own product for your own users, while your yearly revenue is under USD 500,000. Offering turn detection to third parties as an API or hosted service always needs a written license from Fish Audio, whatever your revenue.
+
+**Is this the same detector as Fish Audio's hosted voice agent?** No. The authors say their hosted service runs its own serving stack and a different turn-detection version (160 ms, not the open 320 ms ATD), so their headline agent scores are not this model alone.
+
+## Read more
+
+<LinkCard title="Full write-up: Fish Audio's open-weights turn detector on one L4" href="https://inferencekey.com/research/fish-realtime1-mini-turn-detection" description="The support call, 16 calls on one card, the memory ladder and the early end of turn on a phone line." />
+<LinkCard title="Video: can an open model know when to talk?" href="https://youtu.be/7jEYwgkWWFU" description="The authors' sample call and our support call played in full, with the numbers on screen." />
+<LinkCard title="Fish Audio Realtime1-Mini-ATD on Hugging Face" href="https://huggingface.co/fishaudio/realtime1-mini-atd" description="The authors' model card, weights and licence." />

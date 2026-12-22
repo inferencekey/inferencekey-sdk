@@ -48,6 +48,8 @@ whatever your revenue. Read the [LICENSE](https://huggingface.co/fishaudio/realt
   About 20 GB of free disk.
 - Backend: custom (`fish-realtime1-mini-atd`, task `audio2text`)   Policy: `fixed`
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy Fish Audio Realtime1-Mini-ATD](https://docs.inferencekey.com/en/deploy/fish-realtime1-mini-atd/).
+
 ## What we measured (2026-12-22)
 
 | | NVIDIA L4 24 GB | RTX 5080 16 GB |
