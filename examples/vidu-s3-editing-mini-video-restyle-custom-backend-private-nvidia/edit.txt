@@ -1,0 +1,20 @@
+# Multimodal Input Description
+<Video1>: The reference source video.
+
+# Visual Style
+Keep the naturalistic documentary video look of <Video1>: soft, even overcast daylight, shallow depth of field and realistic skin texture. Coordinate the new jacket and the new background with the lighting, shadows, occlusion and edge blending of <Video1>.
+
+# Static Description
+<Subject1>: The bearded older man of <Video1>, with the same face, white beard, grey hair and expressions. He now wears a bright orange high-visibility safety jacket with two horizontal silver reflective stripes across the chest, a stand-up collar and a small white rectangular patch on the left chest, over a dark navy shirt.
+<Scene1>: A busy container port behind him, with stacked red, blue and white shipping containers and tall cranes softly out of focus under a grey overcast sky.
+
+# Retention Analysis
+<Subject1>: fully_preserved for the man's identity, face, beard, hair, expressions, mouth movements, head motion and hand gestures; only his jacket is replaced by the orange high-visibility safety jacket.
+<Scene1>: fully_preserved for the specified target environment content and appearance; replace the original background of water and sky in <Video1> with <Scene1>, without requiring the original background layout to remain unchanged.
+<Video1>: fully_preserved for source motion, camera framing, action order and timing; only the jacket and the background are replaced. Preserve the man's face and hands, allowing necessary local contour, occlusion and edge-blending adjustments.
+
+# Shot Overview
+Replace the man's dark jacket in <Video1> with a bright orange high-visibility safety jacket with silver reflective stripes, and replace the water and sky behind him with <Scene1>, a busy container port with stacked containers and cranes. Outside the explicitly edited attributes, preserve the original identity, face, beard, expressions, mouth movements, gestures, camera and timing.
+
+# Frame Overlays
+No overlays.

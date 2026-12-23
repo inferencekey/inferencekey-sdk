@@ -1,0 +1,29 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker into the
+# backend's own venv, Python 3.14 like the authors' recipe). The client side
+# (main.py) only needs the SDK and `requests`, see README.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The authors' stack (Vidu-S3 requirements.txt and pyproject.toml): CPython
+# 3.14, PyTorch 2.11 for CUDA 13.0 (the host driver must support CUDA 13), and
+# their prebuilt SageAttention and FlashAttention wheels, so nothing compiles
+# on the GPU box.
+torch @ https://download-r2.pytorch.org/whl/cu130/torch-2.11.0%2Bcu130-cp314-cp314-manylinux_2_28_x86_64.whl#sha256=6ccc36928fd17c86011b46fb81bd2c85475f1fbf967dde758672d6a8d83a212a
+sageattention @ https://github.com/shengshu-ai/Vidu-S3/releases/download/attention-wheels-cu130-cp314-v2/sageattention-2.2.0-cp314-cp314-linux_x86_64.whl#sha256=5c788eabb75c23bf5017a5246723780a677160664aa73d44ddaa641f5cc2ead2
+flash-attn @ https://github.com/shengshu-ai/Vidu-S3/releases/download/attention-wheels-cu130-cp314-v2/flash_attn-2.8.3.post2-cp314-cp314-linux_x86_64.whl#sha256=d18c9a9f7fe9a5f29484e683e8c7f9848c8c053bc63bd42c6310ab0e1a24cb8a
+
+# The rest of the authors' dependencies that the offline editing path imports
+# (their web server, director and streaming parts are not needed here).
+numpy>=2.2.1
+transformers>=4.57.1,<5.0
+einops>=0.8
+safetensors>=0.4.3
+huggingface-hub>=0.34,<1.0
+hf_xet
+pyyaml>=6,<7
+imageio[ffmpeg]>=2.31
+av>=16.1,<19
+pillow>=10,<13
+soundfile>=0.12
+sentencepiece
