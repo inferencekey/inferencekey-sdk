@@ -190,14 +190,14 @@ runnable code in [`examples/`](./examples/)
 ### Frozen connections and timeouts
 
 By default the SDK never makes the server do, and bill, the same work twice in
-`generate_text` and `embed`. `generate_text_stream` and
-[`transcribe`](#transcribe-audio) are hedged by default, so a slow answer there
+`generate_text`, `embed` and `generate_text_stream`. Only
+[`transcribe`](#transcribe-audio) is hedged by default, so a slow answer there
 can be requested, and billed, twice.
 
-**`generate_text` and `embed`** send one request. If the connection itself is
-not established within 1.5 seconds, the SDK opens a new one; the request had not
-been written yet, so the server cannot get it twice. A freeze after the
-connection is up is not covered by default: the call waits until `timeout`.
+Those three calls send one request. If the connection itself is not established
+within 1.5 seconds, the SDK opens a new one; the request had not been written
+yet, so the server cannot get it twice. A freeze after the connection is up is
+not covered by default: the call waits until `timeout`.
 
 For short calls that cannot wait, such as translating a live phone call, opt in
 to a second send (Python and the Rust core for now):
@@ -213,12 +213,15 @@ when the whole generation ends, so any generation slower than `hedge_after` is
 sent twice, and the server may process and bill both.** Do not use it for long
 generations or big embedding batches.
 
-**`generate_text_stream`** (Python and the Rust core) is hedged by default, but
-only until its first chunk: with no chunk within `hedge_after` seconds (1.5), the
-stream is requested once more. Nothing is resent after the first chunk. A first
-chunk that is just slow (long prompt, busy server) is requested twice too, and
-may be billed twice: raise `hedge_after`, or turn it off with
-`hedge_after=None`.
+For `generate_text_stream` the answer is the first chunk: with no chunk within
+`hedge_after` seconds the stream is requested once more, and nothing is resent
+after the first chunk. **A first chunk that is just slow (long prompt, busy
+server) is requested twice too, and the server may process and bill both.**
+
+`hedge_after` lowers the odds of a long wait, it is not a guarantee: both
+connections can freeze. In a test over a network that freezes about 1 % of new
+connections, 1 of 1,800 calls with `hedge_after=1.5` took longer than 2.5
+seconds. There is no third send on purpose, since it would mean more duplicates.
 
 `timeout` (360 seconds by default) bounds the whole wait, both sends included
 (for a stream, only the wait for its first chunk): when nothing has answered by

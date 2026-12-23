@@ -176,7 +176,9 @@ impl Client {
     /// The SSE connection is opened here (so auth/4xx errors raise immediately),
     /// then chunks are pulled lazily as the iterator is advanced. With
     /// `hedge_after` (here, the wait for the first chunk) or `timeout` set this
-    /// also waits for the first chunk, and both apply only to that wait.
+    /// also waits for the first chunk, and both apply only to that wait. A first
+    /// chunk slower than `hedge_after` is requested twice, and the server may
+    /// bill both.
     #[pyo3(signature = (
         project_slug, workload_slug, api_key, params_json, hedge_after=None, timeout=None
     ))]
@@ -192,7 +194,7 @@ impl Client {
         timeout: Option<f64>,
     ) -> PyResult<ChatStream> {
         let params = GenerateTextParams {
-            hedge_first_chunk_after: parse_hedge_after(hedge_after)?,
+            hedge_after: parse_hedge_after(hedge_after)?,
             timeout: parse_timeout(timeout)?,
             ..parse_json(params_json)?
         };

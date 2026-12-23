@@ -203,6 +203,8 @@ By default the request is sent **once**. If the connection itself is not establi
   The answer only comes when the whole generation ends, so any generation slower than `hedge_after` is sent twice, and the server may process and bill both. Do not set it for long generations.
 </Aside>
 
+`hedge_after` lowers the odds of a long wait, it is not a guarantee: both connections can freeze. In a test over a network that freezes about 1 % of new connections, 1 of 1,800 calls with `hedge_after=1.5` took longer than 2.5 s. There is no third send on purpose, since it would mean more duplicates.
+
 `timeout` bounds the whole wait in seconds, both sends included. When nothing has answered by then the call raises [`ApiError`](#exceptions) (`text generation got no answer within 360 s`). `None` waits with no limit.
 
 ### generate_text_stream
@@ -215,7 +217,7 @@ def generate_text_stream(
     messages: list | None = None,
     temperature: float | None = None,
     max_tokens: int | None = None,
-    hedge_after: float | None = 1.5,
+    hedge_after: float | None = None,
     timeout: float | None = 360.0,
 ) -> Iterator[TextChunk]
 ```
@@ -227,11 +229,13 @@ for chunk in ep.generate_text_stream(prompt="Hola"):
     print(chunk.text, end="", flush=True)
 ```
 
-`hedge_after` and `timeout` apply only until the **first chunk**, which the call waits for: a stream with no chunk within `hedge_after` seconds is requested once more on a new connection, and the first one to produce a chunk wins. After that chunk nothing is resent and there is no time limit. With both set to `None` the call returns as soon as the connection is open.
+By default the request is sent **once**, with the same protection against a connection that is not established as [`generate_text`](#generate_text). `hedge_after` is opt-in here too: a stream with no chunk within that many seconds is requested once more on a new connection, and the first one to produce a chunk wins.
 
-<Aside type="caution" title="A slow first chunk is requested twice">
-  A first chunk slower than `hedge_after` (long prompt, busy server) is requested twice and may be billed twice. Raise `hedge_after`, or pass `None` (or `0`) to turn it off.
+<Aside type="caution" title="hedge_after can bill you twice">
+  A first chunk that is just slower than `hedge_after` (long prompt, busy server) is requested twice, and the server may process and bill both.
 </Aside>
+
+`hedge_after` and `timeout` apply only until the **first chunk**, which the call waits for when either is set. After that chunk nothing is resent and there is no time limit. With both set to `None` the call returns as soon as the connection is open.
 
 A stream cut by a server restart raises `ApiError` mid-iteration; discard the partial reply and retry the call (see [`server_shutting_down`: retry the request](/en/reference/common-errors/#server_shutting_down-retry-the-request)).
 

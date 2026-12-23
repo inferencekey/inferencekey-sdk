@@ -377,7 +377,7 @@ class Endpoint:
         messages: Optional[list] = None,
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
-        hedge_after: Optional[float] = 1.5,
+        hedge_after: Optional[float] = None,
         timeout: Optional[float] = 360.0,
     ) -> Iterator[TextChunk]:
         """Run a streaming chat completion, yielding one :class:`TextChunk` per
@@ -389,14 +389,19 @@ class Endpoint:
             for chunk in ep.generate_text_stream(prompt="Hola"):
                 print(chunk.text, end="", flush=True)
 
+        By default the request is sent once, with the same protection against a
+        connection that is not established as :meth:`generate_text`.
+
+        ``hedge_after`` is off by default. When set, a stream with no chunk
+        within that many seconds is requested once more on a new connection,
+        and the first one to produce a chunk wins. A first chunk that is just
+        slow (long prompt, busy server) is then requested twice too, and the
+        server may process and BILL BOTH.
+
         ``hedge_after`` and ``timeout`` apply only until the FIRST chunk, which
-        this call waits for: a stream with no chunk within ``hedge_after``
-        seconds is requested once more on a new connection, and the first one
-        to produce a chunk wins. A first chunk that is just slow (long prompt,
-        busy server) is requested twice too and may be billed twice: raise
-        ``hedge_after``, or pass ``None`` (or ``0``) to turn it off. After the
-        first chunk nothing is resent and there is no time limit. With both set
-        to ``None`` the call returns as soon as the connection is open.
+        this call waits for when either is set. After it nothing is resent and
+        there is no time limit. With both set to ``None`` the call returns as
+        soon as the connection is open.
         """
         params = _drop_none(
             {

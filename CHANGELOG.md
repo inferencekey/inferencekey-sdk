@@ -9,23 +9,22 @@ on PyPI; entries are listed newest first.
 
 - **Protection against frozen connections in `generate_text`, `embed` and
   `generate_text_stream`.** By default the SDK never makes the server do, and
-  bill, the same work twice in `generate_text` and `embed`: when a connection
-  is not established within 1.5 s (`STALLED_CONNECT_TIMEOUT` in Rust), the
-  request goes out on a new one, before a byte of it was written. This also
-  covers the Node binding and the C API. It is not counted in `attempts`; it
-  only logs a `tracing` warning. A freeze after the connection is up is not
-  covered by default.
-- **Opt-in `hedge_after` for `generate_text` and `embed`** (Python and Rust, off
-  by default). With no answer in that many seconds, the same request is sent
+  bill, the same work twice in these three calls: when a connection is not
+  established within 1.5 s (`STALLED_CONNECT_TIMEOUT` in Rust), the request
+  goes out on a new one, before a byte of it was written. This also covers the
+  Node binding and the C API. It is not counted in `attempts`; it only logs a
+  `tracing` warning. A freeze after the connection is up is not covered by
+  default. Only `transcribe` is hedged by default.
+- **Opt-in `hedge_after` for the same three calls** (Python and Rust, off by
+  default). With no answer in that many seconds, the same request is sent
   once more on a new connection and the first success wins. **Any generation
   slower than `hedge_after` is sent twice, and the server may process and bill
   both**: use it only for short calls, such as translating a live phone call
   (`ep.generate_text(..., hedge_after=1.5)`).
-- **`generate_text_stream` is hedged until its first chunk** (Python and Rust):
-  `hedge_after=1.5` by default (`GenerateTextParams.hedge_first_chunk_after` in
-  Rust). Nothing is resent after the first chunk. A first chunk that is just
-  slow (long prompt, busy server) is requested twice too and may be billed
-  twice; raise `hedge_after`, or turn it off with `None` (or `0`).
+- **In `generate_text_stream`, `hedge_after` waits for the first chunk.**
+  Nothing is resent after it. **A first chunk that is just slow (long prompt,
+  busy server) is requested twice too, and the server may process and bill
+  both.**
 - **How a hedge ends.** There are never more than two sends, and a failure
   before `hedge_after` is not resent. Once both sends are out a failure does not
   win while the other is in flight; when both fail, the error is the one of the
@@ -38,14 +37,13 @@ on PyPI; entries are listed newest first.
   for the first chunk. When it runs out the call fails with `CoreError::Network` (`ApiError`
   in Python): "text generation got no answer within 360 s". `None` waits with
   no limit.
-- **Streams wait for their first chunk at the call.** With a hedge or a timeout
-  set (the default), `generate_text_stream` returns once the first chunk is in,
+- **Streams wait for their first chunk at the call.** With a timeout (set by
+  default) or a hedge, `generate_text_stream` returns once the first chunk is in,
   so an error in its place raises at the call instead of on iteration.
 - **Rust API changes.** `GenerateTextParams` and `EmbedParams` gain
-  `hedge_after` and `timeout` (and the first one `hedge_first_chunk_after`),
-  `HttpRequest` gains `fresh_connection` and `retry_stalled_connect`, and
-  `generate_text_stream` returns a `TextStream` (a `Stream` with `attempts` and
-  `hedged`) instead of a `BoxStream`. Struct literals of the params need the
+  `hedge_after` and `timeout`, `HttpRequest` gains `fresh_connection` and
+  `retry_stalled_connect`, and `generate_text_stream` returns a `TextStream` (a
+  `Stream` with `attempts` and `hedged`) instead of a `BoxStream`. Struct literals of the params need the
   new fields or `..Default::default()`. A client passed to
   `ReqwestHttp::with_client` is used as is, with no retry of a stalled
   connection: set its `connect_timeout` instead.

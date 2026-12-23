@@ -3,21 +3,23 @@ local stdlib HTTP server.
 
 The server stands in for a gateway whose connection freezes: its first request
 (or every request) stalls for 30 s, either before the headers or between them
-and the body, while later ones answer at once. A hedged call (a stream by
-default, the others only with ``hedge_after``) must come back from the second
-send well before the stall ends; when every send stalls, the overall timeout
-ends the call. Without ``hedge_after`` the server must get ``generate_text``
-and ``embed`` requests exactly once. No network beyond 127.0.0.1.
+and the body, while later ones answer at once. A hedged call (only with
+``hedge_after``) must come back from the second send well before the stall ends;
+when every send stalls, the overall timeout ends the call. Without
+``hedge_after`` the server must get each request exactly once. No network beyond
+127.0.0.1.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import socket
 import threading
 import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import Callable, Dict, Iterator, List, Optional, Tuple
 
 import pytest
@@ -146,12 +148,8 @@ CALLS: Dict[str, Callable[..., str]] = {
 }
 
 
-#: What it takes to hedge each call after 1.5 s: streams do it by default.
-HEDGED: Dict[str, dict] = {
-    "text generation": {"hedge_after": 1.5},
-    "embedding": {"hedge_after": 1.5},
-    "text generation stream": {},
-}
+#: What it takes to hedge a call after 1.5 s: none does it by default.
+HEDGED = {"hedge_after": 1.5}
 
 
 @pytest.fixture(params=sorted(CALLS))
@@ -165,7 +163,7 @@ def test_frozen_first_request_is_hedged(call, freeze: str, caplog: pytest.LogCap
     with _serve(freeze) as server:
         started = time.monotonic()
         with caplog.at_level(logging.WARNING, logger="inferencekey"):
-            text = run(server, **HEDGED[name])
+            text = run(server, **HEDGED)
         elapsed = time.monotonic() - started
 
         assert elapsed < 2.0, elapsed
@@ -178,22 +176,55 @@ def test_frozen_first_request_is_hedged(call, freeze: str, caplog: pytest.LogCap
     )
 
 
-@pytest.mark.parametrize("name", ["text generation", "embedding"])
 @pytest.mark.parametrize("freeze", ["headers", "body"])
 def test_slow_answer_is_requested_once_by_default(
-    name: str, freeze: str, caplog: pytest.LogCaptureFixture
+    call, freeze: str, caplog: pytest.LogCaptureFixture
 ) -> None:
+    _, run = call
     with _serve(freeze, stall=2.5) as server:
         with caplog.at_level(logging.WARNING, logger="inferencekey"):
-            assert CALLS[name](server) == "hola 0"
+            assert run(server) == "hola 0"
         assert len(server.requests) == 1
     assert not caplog.records
+
+
+def test_stalled_connection_is_dialed_once_more_by_default(call) -> None:
+    # TCP connections that never finish their TLS handshake: the first stays
+    # silent, the second is closed at once.
+    _, run = call
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(5)
+        base_url = f"https://127.0.0.1:{listener.getsockname()[1]}"
+        received: List[bytes] = []
+
+        def freeze() -> None:
+            first, _ = listener.accept()
+            second, _ = listener.accept()
+            second.close()
+            with first:
+                first.settimeout(5)
+                while data := first.recv(65536):
+                    received.append(data)
+
+        thread = threading.Thread(target=freeze, daemon=True)
+        thread.start()
+        started = time.monotonic()
+        with pytest.raises(ApiError, match="network error"):
+            run(SimpleNamespace(base_url=base_url))
+        elapsed = time.monotonic() - started
+        thread.join(5)
+
+    assert 1.5 <= elapsed < 2.5, elapsed
+    # Only a TLS ClientHello, in one handshake record: no HTTP bytes.
+    hello = b"".join(received)
+    assert hello[0] == 0x16
+    assert len(hello) == 5 + int.from_bytes(hello[3:5], "big")
 
 
 def test_first_stream_chunk_arrives_in_time() -> None:
     with _serve("body") as server:
         started = time.monotonic()
-        chunks = _endpoint(server).generate_text_stream(prompt="hola")
+        chunks = _endpoint(server).generate_text_stream(prompt="hola", **HEDGED)
         first = next(chunks)
         elapsed = time.monotonic() - started
 
@@ -203,8 +234,8 @@ def test_first_stream_chunk_arrives_in_time() -> None:
 
 
 def test_answering_gateway_is_not_hedged(call, caplog: pytest.LogCaptureFixture) -> None:
-    name, run = call
-    for options in ({}, HEDGED[name]):
+    _, run = call
+    for options in ({}, HEDGED):
         with _serve() as server:
             with caplog.at_level(logging.WARNING, logger="inferencekey"):
                 assert run(server, **options) == "hola 0"
@@ -248,11 +279,11 @@ def test_invalid_hedge_after_and_timeout_are_validation_errors(call) -> None:
 def test_stream_errors_raise_at_the_call_not_on_iteration() -> None:
     with _serve(status=401) as server:
         ep = _endpoint(server)
-        for options in ({}, {"hedge_after": None, "timeout": None}):
+        for options in ({}, HEDGED, {"hedge_after": None, "timeout": None}):
             with pytest.raises(PermissionDenied, match="authentication failed"):
                 ep.generate_text_stream(prompt="hola", **options)
-        assert len(server.requests) == 2
+        assert len(server.requests) == 3
 
         with pytest.raises(ValidationError):
             ep.generate_text_stream(prompt=" ")
-        assert len(server.requests) == 2
+        assert len(server.requests) == 3

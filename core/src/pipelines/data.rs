@@ -20,15 +20,16 @@
 //! [`transcribe`] goes through [`HttpPort::request_raw`].
 //!
 //! A frozen connection must not stall a call. By default, protecting
-//! [`generate_text`] and [`embed`] from one never makes the server do (and bill)
-//! the same work twice; the other two are hedged by default and can:
-//! - [`generate_text`] and [`embed`] send ONE request by default. Only a
-//!   connection that is not established in time is replaced, before any byte of
-//!   the request is written ([`HttpRequest::retry_stalled_connect`]). Their
-//!   hedge (see [`hedged`]) is opt-in through `hedge_after`.
-//! - [`generate_text_stream`] is hedged until its first chunk, never after it. A
-//!   first chunk slower than the delay is requested twice, and may be billed
-//!   twice.
+//! [`generate_text`], [`embed`] and [`generate_text_stream`] from one never
+//! makes the server do (and bill) the same work twice; only [`transcribe`] is
+//! hedged by default and can:
+//! - [`generate_text`], [`embed`] and [`generate_text_stream`] send ONE request
+//!   by default. Only a connection that is not established in time is replaced,
+//!   before any byte of the request is written
+//!   ([`HttpRequest::retry_stalled_connect`]). Their hedge (see [`hedged`]) is
+//!   opt-in through `hedge_after`; a stream is hedged until its first chunk,
+//!   never after it. Whatever is slower than the delay is requested twice, and
+//!   may be billed twice.
 //! - [`transcribe`] hedges the upload; the first answer wins. An answer slower
 //!   than the delay is requested twice too.
 //!
@@ -65,15 +66,13 @@ pub struct ChatMessage {
 /// Exactly one of `prompt` or `messages` must be supplied (see
 /// [`resolve_messages`]); a bare `prompt` is lifted into a single `user` turn.
 ///
-/// `hedge_after` is for [`generate_text`] only and off (`None`) by default;
-/// `hedge_first_chunk_after` is for [`generate_text_stream`] only and defaults
-/// to [`DEFAULT_HEDGE_AFTER`]. `None` or zero disables either (a single send).
+/// `hedge_after` is off by default: `None` or zero means a single send.
 /// `timeout` defaults to [`DEFAULT_INFERENCE_TIMEOUT`]; `None` waits with no
 /// limit.
 ///
-/// Those defaults come from [`Default`] only. None of the three is part of the
-/// JSON shape: params decoded from JSON (as the Node binding and the C API do)
-/// have them all set to `None`, that is, one send and no limit.
+/// That default comes from [`Default`] only. Neither field is part of the JSON
+/// shape: params decoded from JSON (as the Node binding and the C API do) have
+/// both set to `None`, that is, one send and no limit.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GenerateTextParams {
     #[serde(default)]
@@ -88,13 +87,11 @@ pub struct GenerateTextParams {
     /// delay. The answer only comes when the whole generation ends, so ANY
     /// generation slower than this is sent twice, and the server may process
     /// and bill both. Use it for short calls only.
-    #[serde(skip)]
-    pub hedge_after: Option<Duration>,
-    /// Request the stream again on a new connection when its first chunk does
-    /// not arrive within this delay. A first chunk that is just slow (long
+    ///
+    /// For a stream the answer is its first chunk: one that is just slow (long
     /// prompt, busy server) is requested twice too, and may be billed twice.
     #[serde(skip)]
-    pub hedge_first_chunk_after: Option<Duration>,
+    pub hedge_after: Option<Duration>,
     /// Give up when no send has answered within this delay, hedge included.
     /// For a stream it bounds only the wait for the first chunk.
     #[serde(skip)]
@@ -109,7 +106,6 @@ impl Default for GenerateTextParams {
             temperature: None,
             max_tokens: None,
             hedge_after: None,
-            hedge_first_chunk_after: Some(DEFAULT_HEDGE_AFTER),
             timeout: Some(DEFAULT_INFERENCE_TIMEOUT),
         }
     }
@@ -225,8 +221,7 @@ pub struct RerankResult {
     pub raw: Value,
 }
 
-/// How long [`transcribe`] waits for an answer, and [`generate_text_stream`] for
-/// its first chunk, before the request is sent again.
+/// How long [`transcribe`] waits for an answer before the upload is sent again.
 pub const DEFAULT_HEDGE_AFTER: Duration = Duration::from_millis(1500);
 
 /// How long [`generate_text`] and [`embed`] wait in total for an answer, and
@@ -338,13 +333,17 @@ pub async fn generate_text(
 /// The terminal `data: [DONE]` sentinel and empty keep-alive lines are dropped
 /// by the port; this maps every remaining data frame through [`parse_chunk`].
 ///
-/// The request is hedged until its FIRST chunk, not its headers: when none
-/// arrives within `params.hedge_first_chunk_after` the request is sent once more on a new
+/// By default the request is sent once, exactly as in [`generate_text`]. With
+/// `params.hedge_after` it is hedged until its FIRST chunk, not its headers:
+/// when none arrives in that delay the request is sent once more on a new
 /// connection and the first stream to produce a chunk wins (see
-/// [`hedged_within`]). A stream whose first item is an error counts as a failed
-/// send, so that error is returned here; one that ends without any chunk counts
-/// as an answer. `params.timeout` bounds only this wait. Once the first chunk
-/// is in, nothing is resent and there is no limit.
+/// [`hedged_within`]). A first chunk that is just slow is requested twice too,
+/// and the server may bill both.
+///
+/// `params.timeout` bounds only the wait for the first chunk. A stream whose
+/// first item is an error counts as a failed send, so that error is returned
+/// here; one that ends without any chunk counts as an answer. Once the first
+/// chunk is in, nothing is resent and there is no limit.
 ///
 /// With neither a hedge nor a timeout, this returns as soon as the stream is
 /// open, without waiting for a chunk.
@@ -358,7 +357,7 @@ pub async fn generate_text_stream(
 ) -> CoreResult<TextStream> {
     let url = build_endpoint_url(base_url, project_slug, workload_slug, "chat/completions");
     let body = build_chat_body(workload_slug, &params, true)?;
-    let hedge_after = active_hedge(params.hedge_first_chunk_after);
+    let hedge_after = active_hedge(params.hedge_after);
     let req = HttpRequest::with_body(HttpMethod::Post, url, api_key, body)
         .with_retry_stalled_connect(hedge_after.is_none());
     let wait_first_chunk = hedge_after.is_some() || params.timeout.is_some();
@@ -1747,14 +1746,10 @@ mod tests {
     }
 
     #[test]
-    fn inference_params_default_to_a_360_second_timeout_and_only_streams_hedge() {
+    fn inference_params_default_to_a_360_second_timeout_and_no_hedge() {
         let timeout = Some(Duration::from_secs(360));
         let text = GenerateTextParams::default();
         assert_eq!((text.hedge_after, text.timeout), (None, timeout));
-        assert_eq!(
-            text.hedge_first_chunk_after,
-            Some(Duration::from_millis(1500))
-        );
         let embed = EmbedParams::default();
         assert_eq!((embed.hedge_after, embed.timeout), (None, timeout));
     }
@@ -1765,7 +1760,6 @@ mod tests {
             serde_json::from_value(json!({ "prompt": "hola", "hedge_after": 1, "timeout": 1 }))
                 .expect("params");
         assert_eq!((text.hedge_after, text.timeout), (None, None));
-        assert_eq!(text.hedge_first_chunk_after, None);
         let embed: EmbedParams =
             serde_json::from_value(json!({ "input": ["hola"] })).expect("params");
         assert_eq!((embed.hedge_after, embed.timeout), (None, None));
@@ -1954,7 +1948,7 @@ mod tests {
         timeout: Option<Duration>,
     ) -> CoreResult<TextStream> {
         let params = GenerateTextParams {
-            hedge_first_chunk_after: hedge_after,
+            hedge_after,
             timeout,
             ..params(Some("hola"), None)
         };
@@ -2036,6 +2030,26 @@ mod tests {
         assert_eq!((stream.attempts, stream.hedged), (1, false));
         assert_eq!(texts(stream).await, ["a", "b"]);
         assert_eq!(http.sent_json().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn stream_default_never_resends_a_slow_first_chunk() {
+        let slow = DEFAULT_HEDGE_AFTER + Duration::from_millis(300);
+        let http = FakeHttp::new(vec![
+            Reply::Stream(vec![(slow, chunk("a")), (NOW, chunk("b"))]),
+            Reply::Stream(vec![(NOW, chunk("second"))]),
+        ]);
+        let default = GenerateTextParams::default();
+        let stream = open_stream(&http, default.hedge_after, default.timeout)
+            .await
+            .expect("open");
+        assert_eq!((stream.attempts, stream.hedged), (1, false));
+        assert_eq!(texts(stream).await, ["a", "b"]);
+
+        let sent = http.sent_json();
+        assert_eq!(sent.len(), 1);
+        assert!(!sent[0].fresh_connection);
+        assert!(sent[0].retry_stalled_connect);
     }
 
     #[tokio::test]
