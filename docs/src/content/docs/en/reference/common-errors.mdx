@@ -411,7 +411,7 @@ and the non-streaming `503` body there is
 
 ### What you see in the SDK
 
-The InferenceKey SDK does not retry by itself. A non-streaming call, or a stream that
+The InferenceKey SDK does not retry a failed request by itself. A non-streaming call, or a stream that
 gets the `503` when it opens, raises the `503` with the raw body in the message:
 
 <Tabs syncKey="lang">
@@ -566,6 +566,7 @@ header when retrying later can help.
 | `not found: …` | 404 | `ApiError` | Workload/project does not exist |
 | `api error (status 503): …server_shutting_down…` or a stream that stops early | 503 / stream error | `ApiError` | The server restarted before the answer was complete: [retry the request](#server_shutting_down-retry-the-request) |
 | `api error (status 503): …no_workers_available…` | 503 | `ApiError` | No worker serves the workload: [assign a worker](#no_workers_available-the-workload-has-no-worker) |
+| `network error: … got no answer within 360 s` | transport | `ApiError` | No answer before the call's `timeout` (Python and Rust): see [`generate_text`](/en/api/python/#generate_text) |
 
 In TypeScript every row above arrives as a single `Error`; match on the message text (and the
 bracketed code for the `403` rows).

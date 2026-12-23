@@ -60,7 +60,8 @@ pub use pipelines::management::{delete, ensure, readiness_events, EndpointRef, R
 pub use pipelines::data::{
     embed, generate_text, generate_text_stream, rerank, transcribe, ChatMessage, EmbedParams,
     EmbedResult, GenerateTextParams, RerankItem, RerankParams, RerankResult, TextChunk, TextResult,
-    TranscribeParams, TranscriptionResult, DEFAULT_HEDGE_AFTER, DEFAULT_TRANSCRIBE_TIMEOUT,
+    TextStream, TranscribeParams, TranscriptionResult, DEFAULT_HEDGE_AFTER,
+    DEFAULT_INFERENCE_TIMEOUT, DEFAULT_TRANSCRIBE_TIMEOUT,
 };
 
-pub use adapters::reqwest_http::ReqwestHttp;
+pub use adapters::reqwest_http::{ReqwestHttp, STALLED_CONNECT_TIMEOUT};

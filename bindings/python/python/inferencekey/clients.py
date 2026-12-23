@@ -318,8 +318,28 @@ class Endpoint:
         messages: Optional[list] = None,
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        hedge_after: Optional[float] = None,
+        timeout: Optional[float] = 360.0,
     ) -> TextResult:
-        """Run a (non-streaming) chat completion."""
+        """Run a (non-streaming) chat completion.
+
+        By default the request is sent once. Only a connection that is not
+        established within 1.5 s is replaced by a new one, before the request
+        is written, so the server never gets it twice. A freeze after the
+        connection is up is not covered: the call waits until ``timeout``.
+
+        ``hedge_after`` is off by default. When set, a request with no answer
+        within that many seconds (frozen after the connection was up, or just
+        slow) is sent once more on a new connection and the first success wins.
+        ANY generation slower than ``hedge_after`` is then sent twice, and the
+        server may process and BILL BOTH: use it only for short calls, such as
+        translating a live phone call
+        (``ep.generate_text(..., hedge_after=1.5)``).
+
+        ``timeout`` bounds the whole wait in seconds, both sends included; when
+        nothing has answered by then the call raises :class:`ApiError` ("text
+        generation got no answer within 360 s"). ``None`` waits with no limit.
+        """
         params = _drop_none(
             {
                 "prompt": prompt,
@@ -334,14 +354,21 @@ class Endpoint:
             self.workload_slug,
             self._api_key,
             json.dumps(params),
+            hedge_after,
+            timeout,
         )
         data = json.loads(raw)
-        return TextResult(
+        result = TextResult(
             text=data["text"],
             model=data["model"],
             finish_reason=data.get("finish_reason"),
             raw=data.get("raw", {}),
+            attempts=data.get("attempts", 1),
+            hedged=data.get("hedged", False),
         )
+        if result.hedged:
+            _warn_hedged("text generation", self.workload_slug, hedge_after, result.attempts)
+        return result
 
     def generate_text_stream(
         self,
@@ -350,6 +377,8 @@ class Endpoint:
         messages: Optional[list] = None,
         temperature: Optional[float] = None,
         max_tokens: Optional[int] = None,
+        hedge_after: Optional[float] = 1.5,
+        timeout: Optional[float] = 360.0,
     ) -> Iterator[TextChunk]:
         """Run a streaming chat completion, yielding one :class:`TextChunk` per
         SSE frame as tokens are produced.
@@ -359,6 +388,15 @@ class Endpoint:
 
             for chunk in ep.generate_text_stream(prompt="Hola"):
                 print(chunk.text, end="", flush=True)
+
+        ``hedge_after`` and ``timeout`` apply only until the FIRST chunk, which
+        this call waits for: a stream with no chunk within ``hedge_after``
+        seconds is requested once more on a new connection, and the first one
+        to produce a chunk wins. A first chunk that is just slow (long prompt,
+        busy server) is requested twice too and may be billed twice: raise
+        ``hedge_after``, or pass ``None`` (or ``0``) to turn it off. After the
+        first chunk nothing is resent and there is no time limit. With both set
+        to ``None`` the call returns as soon as the connection is open.
         """
         params = _drop_none(
             {
@@ -374,7 +412,13 @@ class Endpoint:
             self.workload_slug,
             self._api_key,
             json.dumps(params),
+            hedge_after,
+            timeout,
         )
+        if native_iter.hedged:
+            _warn_hedged(
+                "text generation stream", self.workload_slug, hedge_after, native_iter.attempts
+            )
         return self._iter_chunks(native_iter)
 
     @staticmethod
@@ -399,8 +443,19 @@ class Endpoint:
                 raw=data.get("raw", {}),
             )
 
-    def embed(self, *, input: Union[str, List[str]]) -> EmbedResult:
-        """Create embeddings for one or more inputs."""
+    def embed(
+        self,
+        *,
+        input: Union[str, List[str]],
+        hedge_after: Optional[float] = None,
+        timeout: Optional[float] = 360.0,
+    ) -> EmbedResult:
+        """Create embeddings for one or more inputs.
+
+        Sent once by default. ``hedge_after`` and ``timeout`` work as in
+        :meth:`generate_text`: with ``hedge_after`` set, any request slower
+        than that is sent twice, and the server may process and bill both.
+        """
         items = [input] if isinstance(input, str) else list(input)
         raw = _call(
             self._native.embed,
@@ -408,13 +463,20 @@ class Endpoint:
             self.workload_slug,
             self._api_key,
             json.dumps({"input": items}),
+            hedge_after,
+            timeout,
         )
         data = json.loads(raw)
-        return EmbedResult(
+        result = EmbedResult(
             embeddings=data["embeddings"],
             model=data["model"],
             raw=data.get("raw", {}),
+            attempts=data.get("attempts", 1),
+            hedged=data.get("hedged", False),
         )
+        if result.hedged:
+            _warn_hedged("embedding", self.workload_slug, hedge_after, result.attempts)
+        return result
 
     def rerank(
         self,
@@ -502,14 +564,21 @@ class Endpoint:
             raw=data.get("raw", {}),
         )
         if result.hedged:
-            _log.warning(
-                "transcription upload to %s got no response within %.1f s; "
-                "resent on a new connection (attempts=%d)",
-                self.workload_slug,
-                hedge_after,
-                result.attempts,
-            )
+            _warn_hedged("transcription upload", self.workload_slug, hedge_after, result.attempts)
         return result
+
+
+def _warn_hedged(
+    what: str, workload_slug: str, hedge_after: Optional[float], attempts: int
+) -> None:
+    """Log that a call (named by ``what``) had to be sent a second time."""
+    _log.warning(
+        "%s to %s got no response within %.1f s; resent on a new connection (attempts=%d)",
+        what,
+        workload_slug,
+        hedge_after,
+        attempts,
+    )
 
 
 def _audio_upload(

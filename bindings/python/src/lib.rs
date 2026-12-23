@@ -24,7 +24,7 @@ use inferencekey_core::ports::http::HttpPort;
 use inferencekey_core::{
     delete as core_delete, embed, ensure, generate_text, generate_text_stream, readiness_events,
     rerank, transcribe, CoreError, CoreResult, EmbedParams, GenerateTextParams, OnDrift,
-    ReadinessEvent, ReqwestHttp, RerankParams, TextChunk, TranscribeParams, WorkloadSpec,
+    ReadinessEvent, ReqwestHttp, RerankParams, TextStream, TranscribeParams, WorkloadSpec,
 };
 
 /// The native client: a base URL, the HTTP transport, and a blocking runtime.
@@ -132,6 +132,15 @@ impl Client {
 
     /// Run a non-streaming chat completion. `params_json` is a JSON
     /// `GenerateTextParams`; returns a `TextResult` as JSON.
+    ///
+    /// `hedge_after` is in seconds (`None` or `0` disables the hedge). Any
+    /// generation slower than it is sent twice, and the server may bill both.
+    /// `timeout` bounds the whole wait in seconds, both sends included
+    /// (`None` waits with no limit).
+    #[pyo3(signature = (
+        project_slug, workload_slug, api_key, params_json, hedge_after=None, timeout=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
     fn generate_text(
         &self,
         py: Python<'_>,
@@ -139,8 +148,14 @@ impl Client {
         workload_slug: &str,
         api_key: &str,
         params_json: &str,
+        hedge_after: Option<f64>,
+        timeout: Option<f64>,
     ) -> PyResult<String> {
-        let params: GenerateTextParams = parse_json(params_json)?;
+        let params = GenerateTextParams {
+            hedge_after: parse_hedge_after(hedge_after)?,
+            timeout: parse_timeout(timeout)?,
+            ..parse_json(params_json)?
+        };
         let result = py.allow_threads(|| {
             self.block_on(generate_text(
                 self.port(),
@@ -159,7 +174,13 @@ impl Client {
     /// yields one `TextChunk` JSON string per SSE frame.
     ///
     /// The SSE connection is opened here (so auth/4xx errors raise immediately),
-    /// then chunks are pulled lazily as the iterator is advanced.
+    /// then chunks are pulled lazily as the iterator is advanced. With
+    /// `hedge_after` (here, the wait for the first chunk) or `timeout` set this
+    /// also waits for the first chunk, and both apply only to that wait.
+    #[pyo3(signature = (
+        project_slug, workload_slug, api_key, params_json, hedge_after=None, timeout=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
     fn generate_text_stream(
         &self,
         py: Python<'_>,
@@ -167,8 +188,14 @@ impl Client {
         workload_slug: &str,
         api_key: &str,
         params_json: &str,
+        hedge_after: Option<f64>,
+        timeout: Option<f64>,
     ) -> PyResult<ChatStream> {
-        let params: GenerateTextParams = parse_json(params_json)?;
+        let params = GenerateTextParams {
+            hedge_first_chunk_after: parse_hedge_after(hedge_after)?,
+            timeout: parse_timeout(timeout)?,
+            ..parse_json(params_json)?
+        };
         let stream = py.allow_threads(|| {
             self.block_on(generate_text_stream(
                 self.port(),
@@ -181,6 +208,8 @@ impl Client {
         });
         let stream = stream.map_err(map_core_error)?;
         Ok(ChatStream {
+            attempts: stream.attempts,
+            hedged: stream.hedged,
             runtime: self.runtime.clone(),
             // Keep the transport alive for as long as the stream is consumed.
             _http: self.http.clone(),
@@ -189,7 +218,12 @@ impl Client {
     }
 
     /// Run an embeddings request. `params_json` is a JSON `EmbedParams`;
-    /// returns an `EmbedResult` as JSON.
+    /// returns an `EmbedResult` as JSON. `hedge_after` and `timeout` work as in
+    /// `generate_text`.
+    #[pyo3(signature = (
+        project_slug, workload_slug, api_key, params_json, hedge_after=None, timeout=None
+    ))]
+    #[allow(clippy::too_many_arguments)]
     fn embed(
         &self,
         py: Python<'_>,
@@ -197,8 +231,14 @@ impl Client {
         workload_slug: &str,
         api_key: &str,
         params_json: &str,
+        hedge_after: Option<f64>,
+        timeout: Option<f64>,
     ) -> PyResult<String> {
-        let params: EmbedParams = parse_json(params_json)?;
+        let params = EmbedParams {
+            hedge_after: parse_hedge_after(hedge_after)?,
+            timeout: parse_timeout(timeout)?,
+            ..parse_json(params_json)?
+        };
         let result = py.allow_threads(|| {
             self.block_on(embed(
                 self.port(),
@@ -300,12 +340,18 @@ impl Client {
 /// Python wrapper turns each chunk-JSON string into a `TextChunk`.
 #[pyclass]
 struct ChatStream {
+    /// How many times the request was sent (1 or 2).
+    #[pyo3(get)]
+    attempts: u8,
+    /// Whether the second, hedged send happened.
+    #[pyo3(get)]
+    hedged: bool,
     runtime: Arc<tokio::runtime::Runtime>,
     // Held only to keep the transport alive while the stream is consumed.
     _http: Arc<ReqwestHttp>,
     // `None` once the stream is exhausted, so further `__next__` calls are a
     // clean `StopIteration` rather than re-polling a finished stream.
-    inner: Option<BoxStream<'static, CoreResult<TextChunk>>>,
+    inner: Option<TextStream>,
 }
 
 #[pymethods]

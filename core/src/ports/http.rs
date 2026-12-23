@@ -42,6 +42,14 @@ impl HttpMethod {
 /// has to decide. `token` is the bearer value only (without the `Bearer `
 /// prefix); the adapter is responsible for redacting it in logs. `body` is
 /// already-encoded opaque JSON, present only for verbs that carry one.
+///
+/// `fresh_connection` asks the adapter to send it on a NEW connection that is
+/// never shared with other requests: a hedged resend uses it so it cannot land
+/// on the same frozen connection as the first send.
+///
+/// `retry_stalled_connect` asks the adapter to replace a connection that is not
+/// established in time (DNS, TCP and TLS) with a new one. The request is written
+/// only once a connection is up, so the server never gets it twice.
 #[derive(Debug, Clone)]
 pub struct HttpRequest {
     /// HTTP verb to use.
@@ -52,6 +60,10 @@ pub struct HttpRequest {
     pub token: String,
     /// Optional JSON request body. `None` for bodyless verbs such as `GET`.
     pub body: Option<serde_json::Value>,
+    /// Send over a new, unpooled connection instead of the shared pool.
+    pub fresh_connection: bool,
+    /// Give up on a connection that stalls before it is up and dial once more.
+    pub retry_stalled_connect: bool,
 }
 
 impl HttpRequest {
@@ -67,6 +79,8 @@ impl HttpRequest {
             url: url.into(),
             token: token.into(),
             body: Some(body),
+            fresh_connection: false,
+            retry_stalled_connect: false,
         }
     }
 
@@ -81,16 +95,28 @@ impl HttpRequest {
             url: url.into(),
             token: token.into(),
             body: None,
+            fresh_connection: false,
+            retry_stalled_connect: false,
         }
+    }
+
+    /// Choose whether the request goes over a new, unpooled connection.
+    pub fn with_fresh_connection(mut self, fresh_connection: bool) -> Self {
+        self.fresh_connection = fresh_connection;
+        self
+    }
+
+    /// Choose whether a connection that stalls before it is up is replaced.
+    pub fn with_retry_stalled_connect(mut self, retry_stalled_connect: bool) -> Self {
+        self.retry_stalled_connect = retry_stalled_connect;
+        self
     }
 }
 
 /// A request whose body is already-encoded raw bytes with an explicit content
 /// type (e.g. `multipart/form-data` for an audio upload).
 ///
-/// `fresh_connection` asks the adapter to send it on a NEW connection that is
-/// never shared with other requests: the hedged resend of an upload uses it so
-/// it cannot land on the same frozen connection as the first send.
+/// `fresh_connection` works as in [`HttpRequest`].
 #[derive(Debug, Clone)]
 pub struct RawRequest {
     /// HTTP verb to use.

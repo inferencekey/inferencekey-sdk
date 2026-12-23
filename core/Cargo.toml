@@ -16,7 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 reqwest.workspace = true
-# `time` drives the hedged upload timer (`pipelines::data::transcribe`);
+# `time` drives the hedge and timeout timers (`pipelines::data`);
 # reqwest already enables it, so this only makes the use explicit.
 tokio = { workspace = true, features = ["time"] }
 futures-util.workspace = true

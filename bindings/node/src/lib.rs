@@ -20,7 +20,7 @@ use inferencekey_core::ports::http::HttpPort;
 use inferencekey_core::{
     delete as core_delete, embed, ensure, generate_text, generate_text_stream, readiness_events,
     rerank, CoreError, EmbedParams, GenerateTextParams, OnDrift, ReadinessEvent, RerankParams,
-    ReqwestHttp, TextChunk,
+    ReqwestHttp, TextStream,
 };
 use inferencekey_core::WorkloadSpec;
 
@@ -164,7 +164,7 @@ impl Client {
         .await
         .map_err(map_core_error)?;
         // Keep the transport alive for the stream's lifetime: the core's
-        // BoxStream borrows nothing (it is `'static`), but the underlying
+        // TextStream borrows nothing (it is `'static`), but the underlying
         // reqwest connection lives inside it, so the Arc must outlive iteration.
         Ok(ChatStream::new(http, stream))
     }
@@ -232,14 +232,11 @@ impl Client {
 pub struct ChatStream {
     // Held only to keep the transport alive while the stream is consumed.
     _http: Arc<ReqwestHttp>,
-    inner: Mutex<BoxStream<'static, inferencekey_core::CoreResult<TextChunk>>>,
+    inner: Mutex<TextStream>,
 }
 
 impl ChatStream {
-    fn new(
-        http: Arc<ReqwestHttp>,
-        inner: BoxStream<'static, inferencekey_core::CoreResult<TextChunk>>,
-    ) -> Self {
+    fn new(http: Arc<ReqwestHttp>, inner: TextStream) -> Self {
         Self {
             _http: http,
             inner: Mutex::new(inner),

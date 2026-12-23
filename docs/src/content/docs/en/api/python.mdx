@@ -183,6 +183,8 @@ def generate_text(
     messages: list | None = None,
     temperature: float | None = None,
     max_tokens: int | None = None,
+    hedge_after: float | None = None,
+    timeout: float | None = 360.0,
 ) -> TextResult
 ```
 
@@ -192,6 +194,16 @@ Run a non-streaming chat completion. Pass either `prompt` (a single user turn) o
 out = ep.generate_text(prompt="Hola", temperature=0.2, max_tokens=300)
 print(out.text, out.model)
 ```
+
+By default the request is sent **once**. If the connection itself is not established within 1.5 s the SDK opens a new one; the request had not been written yet, so the server cannot get it twice. A freeze after the connection is up is not covered: the call waits until `timeout`.
+
+`hedge_after` is an opt-in second send for short calls that cannot wait, such as translating a live phone call: `ep.generate_text(..., hedge_after=1.5)`. When no answer arrives within that many seconds, the same request is sent once more on a new connection and the first success wins. There are never more than two sends, a request that fails before `hedge_after` is not resent, and each hedge logs a warning on the `inferencekey` logger.
+
+<Aside type="caution" title="hedge_after can bill you twice">
+  The answer only comes when the whole generation ends, so any generation slower than `hedge_after` is sent twice, and the server may process and bill both. Do not set it for long generations.
+</Aside>
+
+`timeout` bounds the whole wait in seconds, both sends included. When nothing has answered by then the call raises [`ApiError`](#exceptions) (`text generation got no answer within 360 s`). `None` waits with no limit.
 
 ### generate_text_stream
 
@@ -203,6 +215,8 @@ def generate_text_stream(
     messages: list | None = None,
     temperature: float | None = None,
     max_tokens: int | None = None,
+    hedge_after: float | None = 1.5,
+    timeout: float | None = 360.0,
 ) -> Iterator[TextChunk]
 ```
 
@@ -213,12 +227,24 @@ for chunk in ep.generate_text_stream(prompt="Hola"):
     print(chunk.text, end="", flush=True)
 ```
 
+`hedge_after` and `timeout` apply only until the **first chunk**, which the call waits for: a stream with no chunk within `hedge_after` seconds is requested once more on a new connection, and the first one to produce a chunk wins. After that chunk nothing is resent and there is no time limit. With both set to `None` the call returns as soon as the connection is open.
+
+<Aside type="caution" title="A slow first chunk is requested twice">
+  A first chunk slower than `hedge_after` (long prompt, busy server) is requested twice and may be billed twice. Raise `hedge_after`, or pass `None` (or `0`) to turn it off.
+</Aside>
+
 A stream cut by a server restart raises `ApiError` mid-iteration; discard the partial reply and retry the call (see [`server_shutting_down`: retry the request](/en/reference/common-errors/#server_shutting_down-retry-the-request)).
 
 ### embed
 
 ```python
-def embed(self, *, input: str | list[str]) -> EmbedResult
+def embed(
+    self,
+    *,
+    input: str | list[str],
+    hedge_after: float | None = None,
+    timeout: float | None = 360.0,
+) -> EmbedResult
 ```
 
 Create embeddings for one or more inputs. A bare string is treated as a single-element batch. Returns an [`EmbedResult`](#embedresult) with one vector per input.
@@ -227,6 +253,8 @@ Create embeddings for one or more inputs. A bare string is treated as a single-e
 emb = data.endpoint("billing", api_key="ik_live_...").embed(input=["a", "b"])
 print(emb.embeddings)  # list[list[float]]
 ```
+
+`hedge_after` and `timeout` work as in [`generate_text`](#generate_text): sent once by default, and with `hedge_after` set any request slower than that is sent twice, and the server may process and bill both.
 
 ## WorkloadSpec
 
@@ -290,6 +318,8 @@ class TextResult:
     model: str
     finish_reason: str | None = None
     raw: dict = {}
+    attempts: int = 1
+    hedged: bool = False
 ```
 
 | Field | Type | Description |
@@ -298,6 +328,8 @@ class TextResult:
 | `model` | `str` | The model that produced the result. |
 | `finish_reason` | `str \| None` | Why generation stopped (e.g. `stop`, `length`), when reported. |
 | `raw` | `dict` | The underlying provider response, untouched. |
+| `attempts` | `int` | How many times the request was sent (1 or 2). |
+| `hedged` | `bool` | Whether the second, hedged send on a new connection happened. |
 
 ## TextChunk
 
@@ -347,6 +379,8 @@ class EmbedResult:
     embeddings: list[list[float]]
     model: str
     raw: dict = {}
+    attempts: int = 1
+    hedged: bool = False
 ```
 
 | Field | Type | Description |
@@ -354,6 +388,8 @@ class EmbedResult:
 | `embeddings` | `list[list[float]]` | One embedding vector per input, in order. |
 | `model` | `str` | The embedding model that produced the vectors. |
 | `raw` | `dict` | The underlying provider response, untouched. |
+| `attempts` | `int` | How many times the request was sent (1 or 2). |
+| `hedged` | `bool` | Whether the second, hedged send on a new connection happened. |
 
 ## Enums
 

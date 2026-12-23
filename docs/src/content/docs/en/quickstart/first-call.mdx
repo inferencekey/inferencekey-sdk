@@ -143,6 +143,10 @@ The same `DataClient` reaches an embedding workload. Open its endpoint with that
   `generate_text` targets text-generating workloads; `embed` targets embedding workloads. Each workload declares a `task_type` at `ensure()` time, so reach for the method that matches. See [Workloads by policy, worker & modality](/en/guides/workloads-by-policy-worker-modality/).
 </Aside>
 
+<Aside type="caution" title="Python: slow streams are requested twice">
+  In Python, `generate_text` and `embed` send one request by default. `generate_text_stream` requests the stream once more on a new connection when no first chunk arrives within `hedge_after` seconds (1.5 by default), so a slow first chunk may be billed twice: raise `hedge_after`, or pass `None`, for long prompts. See [`generate_text_stream`](/en/api/python/#generate_text_stream).
+</Aside>
+
 ## Streaming
 
 `generate_text` returns a single completed result. To stream tokens as they're produced, use **`generate_text_stream` / `generateTextStream`** instead — same parameters, but it yields one `TextChunk` at a time. Concatenate `chunk.text` to rebuild the full reply.

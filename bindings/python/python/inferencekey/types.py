@@ -65,12 +65,19 @@ class EndpointRef:
 
 @dataclass(frozen=True)
 class TextResult:
-    """A completed chat result."""
+    """A completed chat result.
+
+    ``attempts`` is how many times the request was sent (1 or 2) and ``hedged``
+    whether the second, hedged send on a new connection happened. Replacing a
+    connection that was never established is not an attempt.
+    """
 
     text: str
     model: str
     finish_reason: Optional[str] = None
     raw: Dict[str, Any] = field(default_factory=dict)
+    attempts: int = 1
+    hedged: bool = False
 
 
 @dataclass(frozen=True)
@@ -104,11 +111,16 @@ class ReadinessEvent:
 
 @dataclass(frozen=True)
 class EmbedResult:
-    """An embeddings result, one vector per input."""
+    """An embeddings result, one vector per input.
+
+    ``attempts`` and ``hedged`` work as in :class:`TextResult`.
+    """
 
     embeddings: List[List[float]]
     model: str
     raw: Dict[str, Any] = field(default_factory=dict)
+    attempts: int = 1
+    hedged: bool = False
 
 
 @dataclass(frozen=True)

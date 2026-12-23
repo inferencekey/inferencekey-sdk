@@ -187,6 +187,44 @@ console.log(out.text); // generated text
 → Full walkthrough: [Quickstart](https://docs.inferencekey.com/en/quickstart/tokens/) ·
 runnable code in [`examples/`](./examples/)
 
+### Frozen connections and timeouts
+
+By default the SDK never makes the server do, and bill, the same work twice in
+`generate_text` and `embed`. `generate_text_stream` and
+[`transcribe`](#transcribe-audio) are hedged by default, so a slow answer there
+can be requested, and billed, twice.
+
+**`generate_text` and `embed`** send one request. If the connection itself is
+not established within 1.5 seconds, the SDK opens a new one; the request had not
+been written yet, so the server cannot get it twice. A freeze after the
+connection is up is not covered by default: the call waits until `timeout`.
+
+For short calls that cannot wait, such as translating a live phone call, opt in
+to a second send (Python and the Rust core for now):
+
+```python
+out = ep.generate_text(prompt="Translate: bos días", hedge_after=1.5)
+print(out.attempts, out.hedged)  # 1 False, unless the request was sent twice
+```
+
+With `hedge_after`, a request with no answer in that many seconds is sent once
+more on a new connection and the first success wins. **The answer only comes
+when the whole generation ends, so any generation slower than `hedge_after` is
+sent twice, and the server may process and bill both.** Do not use it for long
+generations or big embedding batches.
+
+**`generate_text_stream`** (Python and the Rust core) is hedged by default, but
+only until its first chunk: with no chunk within `hedge_after` seconds (1.5), the
+stream is requested once more. Nothing is resent after the first chunk. A first
+chunk that is just slow (long prompt, busy server) is requested twice too, and
+may be billed twice: raise `hedge_after`, or turn it off with
+`hedge_after=None`.
+
+`timeout` (360 seconds by default) bounds the whole wait, both sends included
+(for a stream, only the wait for its first chunk): when nothing has answered by
+then, the call raises `ApiError` ("text generation got no answer within 360
+s"). `timeout=None` waits with no limit.
+
 ### Transcribe audio
 
 A speech-to-text workload (Whisper and the like) takes an audio file through
