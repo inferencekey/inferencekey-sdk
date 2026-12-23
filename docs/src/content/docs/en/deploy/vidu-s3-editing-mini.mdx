@@ -1,0 +1,222 @@
+---
+title: How to deploy Vidu S3 Editing Mini
+description: "Deploy Vidu S3 Editing Mini video editing on one 24 GB NVIDIA GPU, self-hosted with the InferenceKey SDK or on InferenceKey. Tested on RTX 4090, RTX 6000 Ada."
+sidebar:
+  label: Vidu S3 Editing Mini (video editing)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Vidu S3 Editing Mini** is the dense video editing model of ShengShu's Vidu S3 (Vidu S3 Community Model License Agreement). It changes a recorded clip while it follows the clip's motion: new clothes, new props, a new background or a different character, guided by an edit prompt, one or two reference images, or both. Mini is a dense 12.8B backbone in INT8, followed by the shared 6.5B INT8 editing refiner, the LightVAE decoder, the encoder half of Google's T5Gemma 9B and the Wan 2.2 video VAE. The authors ship it for real-time streaming on several GPUs and their offline CLI asks for four; this guide runs their own offline pipeline on **one GPU** inside a custom backend, in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-23 on a real RTX 6000 Ada 48 GB and a real RTX 4090 24 GB.
+
+<Aside type="caution">
+The Vidu S3 Community Model License grants use, modification and commercial use **only within the "Applicable Territory", which excludes the European Union, the United Kingdom, the United States and South Korea** (there, only with a separate written authorization from the licensor). Read it before you use the model. On one card this is **offline editing, not live**: about 100 to 115 s per 6 s clip in our runs.
+</Aside>
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA Ada, Hopper or Blackwell GPU with 24 GB. It ran on a real RTX 4090 24 GB (20,669 MiB peak on the card) and a real RTX 6000 Ada 48 GB, and under a 22 GiB PyTorch cap on the 48 GB card (emulated). Emulated 20 GB (18.5 GiB cap) and 16 GB (15 GiB cap) cards ran out of memory in the backbone stage, even with the text encoder on the CPU. **No Ampere** (A100, A40, A6000, RTX 3090): the authors' attention raises `NotImplementedError` outside SM 8.9, 9.0, 10.x and 12.x, and `setup()` checks it and fails early. |
+| **Driver** | A CUDA 13 driver (580 or newer; we ran on 595.112.13): the backend gets PyTorch 2.11.0 for CUDA 13.0. |
+| **Disk** | 48.1 GB of weights on a local disk: 26.77 GB from `GensPI/Vidu-S3` (Editing Mini backbone, editing refiner, LightVAE), the four encoder shards of `google/t5gemma-9b-9b-prefixlm-it` (18.52 GB of its 40.71 GB) and the Wan 2.2 VAE (2.82 GB). |
+| **Python** | 3.14 for the backend (the authors' stack and their prebuilt SageAttention and FlashAttention wheels, so nothing compiles). The client scripts need the SDK and `requests`. |
+| **Hugging Face** | `HF_TOKEN` from an account that accepted the T5Gemma terms (it is gated). |
+| **Input** | A short source clip (MP4, MOV or WebM, read at 24 fps, at most 30 s; about 1.4 MB at most because request bodies are limited to 2 MB), an edit prompt (the authors recommend their structured format; `edit.txt` is an example) and zero, one or two reference images (JPEG keeps the body small). Only edit videos of people who agreed to it. |
+| **Licence** | Vidu S3 Community Model License Agreement: no rights in the EU, UK, US or South Korea without a separate written authorization; above USD 1,000,000 of annual revenue you must ask the licensor; commercial products must display "Vidu S3"; the "AI-generated" mark the encoder burns into every output must stay. T5Gemma follows the Gemma terms, the Wan VAE is Apache-2.0, the example's own code is Apache-2.0. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia/backend.py) | The custom backend: fetches the authors' code at a pinned commit and the 48 GB of weights, applies three checked patches so the pipeline runs on one GPU, runs one edit per request in a subprocess and returns the MP4 in 2 MB parts with the stage times and the memory. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, `torch` 2.11.0+cu130, the authors' `sageattention` and `flash-attn` wheels, `transformers>=4.57.1,<5.0`, ...). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, sends one edit, polls it by `clip_id`, fetches and checks the MP4 and deletes the workload. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`presenter.mp4`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia/presenter.mp4) | The default source: a 6 s synthetic clip (made by a video model from a generated photo, no real person). |
+| [`edit.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia/edit.txt) | The default edit prompt in the authors' structured format: an orange high-visibility jacket and a container port behind him, same face and motion. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia/.env.example) | The settings `main.py` and `publish.py` read (tokens, project, worker, `HF_TOKEN`, `VIDU_HOME`). |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia/README.md) | The full request format, every option and every number we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a Python 3.14 virtual environment and install the backend's dependencies (the SDK is the `inferencekey` line; see [Custom backends](/en/guides/custom-backends/) for how to install it today):
+
+   ```bash
+   python3.14 -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start fetches the authors' code and about 48 GB of weights to `~/.cache/vidu-s3` (`VIDU_HOME` moves it; use a local disk). `HF_TOKEN` must come from an account that accepted the T5Gemma terms:
+
+   ```bash
+   HF_TOKEN=hf_xxx python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:ViduS3EditingBackend
+   ```
+
+3. Wait until it is ready, then send one edit. The quickest check is the authors' official example (their source clip, two reference images and their caption), here 2 s of it:
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # {"status": "ok"} once setup() has finished
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" \
+     -d '{"id": "1", "input": {"example": true, "duration": 2}}' > example.json
+   ```
+
+   To edit your own clip, send it as base64 with the prompt and, optionally, the reference images (`<Image1>`, `<Image2>` in the prompt):
+
+   ```bash
+   python - <<'EOF' > request.json
+   import base64, json
+   b64 = lambda p: base64.b64encode(open(p, "rb").read()).decode()
+   print(json.dumps({"id": "edit-1", "input": {
+       "video_b64": b64("presenter.mp4"),         # at most about 1.4 MB
+       "prompt": open("edit.txt").read(),         # the authors' structured format
+       "reference_images_b64": [],                # zero, one or two JPEGs
+       "resolution": "512"}}))
+   EOF
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" --data-binary @request.json > reply.json
+   ```
+
+4. One request waits at most 270 s. If the edit is not finished, `output` is `{"status": "running", "clip_id": "..."}`: send `{"clip_id": "..."}` again until `status` is `done`. Then `output` holds `data[0].b64_json` (the middle frame as JPEG), the first 2 MB part of the MP4 in `mp4_b64`, `parts`, `mp4_bytes`, `mp4_sha256`, `wall_s`, `stages` (seconds and PyTorch peak of every stage), `card_peak_mib` and the output size; fetch parts `1..parts-1` with `{"clip_id": "...", "part": n}`, join them and check the SHA-256 (`main.py` shows how). Other options: `duration` (seconds of the source, default all of it, at most 30), `resolution` (`384`, `512` or `768`; we measured only `512`), `text_device` (`cuda` or `cpu` for T5Gemma), `vram_limit_gib` and `seed`.
+
+</Steps>
+
+<Aside type="note">
+We checked this path on 2026-12-23 on the real RTX 4090 24 GB of the deploy test, with the SDK's `python -m inferencekey.backend.serve`, this exact `backend.py`, the weights already on disk and `HF_HUB_OFFLINE=1`: `/healthz` answered `{"status": "ok"}` after 3 s and `/process` with `{"example": true, "duration": 2}` came back `done` in 73.1 s (832 x 1248, 48 frames, 2.0 s; stages 15.7 / 2.8 / 18.7 / 25.7 s). Our own clip was not sent on this path; it went through the InferenceKey endpoint (below). The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered NVIDIA worker (Ada or newer, CUDA 13 driver), behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`), a data-plane key (`ik_live_`), your project slug, your worker id and `HF_TOKEN` (it reaches the backend through the workload's `config.env`, with `VIDU_HOME` if you set it). See [Tokens](/en/quickstart/tokens/). The client side needs the SDK (see the README) and `requests`:
+
+   ```bash
+   cp .env.example .env   # fill in real values (HF_TOKEN must have accepted T5Gemma)
+   pip install requests
+   ```
+
+2. Publish the backend once (it needs `INFERENCEKEY_TENANT_ID` and `INFERENCEKEY_USER_TOKEN`; or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready (the first start downloads about 48 GB), sends one edit, polls it by `clip_id`, fetches the MP4 in 2 MB parts, checks its SHA-256, writes `outputs/<name>.mp4` and a `.json` with the timings, and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py                # presenter.mp4 + edit.txt (new jacket, new background), 6 s
+   python main.py --example      # the authors' official example, first 4 s
+   python main.py --video me.mp4 --prompt-file my-edit.txt --reference set.jpg
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug; `HF_TOKEN` and `VIDU_HOME` reach the backend through `config.env`:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("IK_WORKLOAD_SLUG", "vidu-editing")
+BACKEND_SLUG = os.environ.get("IK_BACKEND_SLUG", "vidu-s3-editing-mini")  # the slug publish.py registered
+
+mgmt = ManagementClient.from_env()
+# Reaches the backend: env vars for its process, how long the worker waits
+# for setup() (venv + about 48 GB of weights) and how long one request may take.
+keys = ("HF_TOKEN", "VIDU_HOME")
+backend_env = {k: os.environ[k] for k in keys if os.environ.get(k)}
+config = {"ready_timeout_secs": 3600, "request_timeout_secs": 330, "env": backend_env}
+spec = WorkloadSpec(
+    name="Vidu S3 Editing Mini",
+    slug=SLUG,
+    model="GensPI/Vidu-S3",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    # Must match the backend package; clips are served on the images route.
+    task_type="text2image",
+    worker_id=os.environ["IK_WORKER_ID"],
+    config=config,
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+An edit is a JSON request to `POST {base}/endpoint/{project}/vidu-editing/v1/images/generations` with the `ik_live_` key: `video_b64`, `prompt`, `reference_images_b64` and the same options as in Option 1. Long edits answer `{"status": "running", "clip_id": "..."}` and are polled with the `clip_id`, then fetched part by part. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/vidu-s3-editing-mini-video-restyle-custom-backend-private-nvidia/README.md#the-request) has the full format.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-23, real cards unless marked emulated. Our 6 s source clip (144 frames), edited at 864 x 1184 and 24 fps with the `512` preset; times measured by the backend. Every request loads all the models again from the local disk, inside the stage times.
+
+| | RTX 6000 Ada 48 GB (real) | RTX 4090 24 GB (real) |
+| --- | --- | --- |
+| venv (uv, Python 3.14, torch 2.11.0+cu130, the authors' attention wheels) | about 36 s | about 32 s |
+| `setup()`: code + 48.1 GB of weights | 172.8 s (download 165.7 s) | 31.3 s (download 25.4 s) |
+| Ready after `ensure()` | **210 s** | **65 s** |
+| Our 6 s clip, text-only prompt, whole request | 115.4 s (round trip 120.6 s) | 113.1 s (round trip 118.9 s) |
+| of which: T5Gemma load + encode / video encode / backbone / refiner + decode | 12.7 / 5.9 / 30.1 / 47.3 s | 13.1 / 6.4 / 28.0 / 49.6 s |
+| Peak PyTorch memory (backbone stage) | 19,316 MiB reserved | 19,316 MiB reserved |
+| Peak on the card (`nvidia-smi`) | 20,755 MiB | 20,669 MiB |
+
+Memory ladder (smaller cards emulated with a PyTorch memory cap):
+
+| GPU or cap | Configuration | Time per 6 s edit | Output OK? | Card |
+| --- | --- | --- | --- | --- |
+| RTX 6000 Ada 48 GB | default | 115.4 s | yes | real |
+| 22 GiB cap on the 48 GB card | default | 104.4 s | yes (same edit) | emulated |
+| **RTX 4090 24 GB** | default | **113.1 s** | **yes** | **real** |
+| 18.5 GiB cap on the 4090 (a 20 GB card) | T5Gemma on the CPU | - | no: out of memory in the backbone | emulated |
+| 15 GiB cap on the 48 GB card (a 16 GB card) | T5Gemma on the CPU | - | no: out of memory in the backbone | emulated |
+
+- The same clip and prompt with **one reference image** of the new background took 100.9 s on the Ada. The authors' official example (5 s, two reference images) took 107.1 s at 832 x 1248, 120 frames, with the largest peak we saw on the card: 21,857 MiB.
+- **A text-only prompt did not replace the background** in our clip: the jacket turned orange but the old dark collar stayed, and the grey water and sky stayed behind him. The same prompt with one reference image replaced the background and the jacket came out complete. Face, beard, eyes and expressions stayed those of the source.
+- Putting T5Gemma on the CPU took 31.0 s (Ada) and 51.8 s (4090) for that stage instead of about 13 s, and did not save the smaller cards: the backbone stage alone needs about 18.4 GiB.
+- What went wrong: a 2.3 MB PNG reference image answered HTTP 413; a second `main.py` against a workload that was already ready hung for 10 minutes at "checking readiness", twice, while the endpoint answered at once when called directly (not investigated). Every output carries a small "AI-generated" mark in the bottom right corner.
+- Not tested: real-time streaming (the authors' multi-GPU setup), clips longer than 6 s, the `768` preset, scenes with several people and the Pro model.
+
+## Troubleshooting
+
+- **`NotImplementedError: Avatar and Refiner attention is unavailable for SM80` (or SM86).** An Ampere card. The authors' attention kernels only cover Ada (SM89), Hopper (SM90) and Blackwell (SM100/103/120/121): use one of those.
+- **`torch.OutOfMemoryError` in the backbone stage.** Less than about 20 GB free on the card. Moving T5Gemma to the CPU (`text_device: "cpu"`) does not help: emulated 20 GB and 16 GB cards failed with it.
+- **`ValueError: Validation requires exactly four torchrun ranks` or `T5Gemma PP4 requires four distinct visible CUDA devices`.** The one-GPU patches were not applied, because a newer upstream commit changed the lines. `setup()` says which patch does not apply; keep the pinned commit of `backend.py`.
+- **`setup()` fails with 401 or 403.** T5Gemma is gated: accept its terms on Hugging Face with the account of your `HF_TOKEN`.
+- **HTTP 413 `Failed to buffer the request body: length limit exceeded`.** The request body is over 2 MB and base64 adds a third: keep the clip at about 1.4 MB at most and send JPEG reference images (a 2.3 MB PNG failed, a 133 KB JPEG worked).
+- **HTTP 400 "busy".** The backend runs one edit at a time. Poll the running one with its `clip_id` and send the next after it.
+- **The background does not change.** In our test a text-only prompt kept the original background. Add a reference image of the new background as `<Image1>` and follow the authors' structured prompt format (see `.agents/skills/s3-editing-prompt-writing` in their repo).
+- **`main.py` stays at "scheduling: worker assigned; checking readiness" on a workload that is already running.** Seen twice in our test, cause not investigated; the endpoint itself answered. A fresh workload (another `IK_WORKLOAD_SLUG`) became ready normally.
+
+## FAQ
+
+**How much GPU memory does Vidu S3 Editing Mini need?** About 20 GiB on the card for a 6 s clip in our runs (20,669 MiB on the RTX 4090, 20,755 MiB on the RTX 6000 Ada; 19,316 MiB reserved by PyTorch), and 21,857 MiB for the authors' example with two reference images. A 24 GB card is the floor we confirmed.
+
+**Does Vidu S3 Editing Mini run on a 16 GB or 20 GB card?** Not in our test. Emulated 20 GB and 16 GB cards ran out of memory in the backbone stage, even with the text encoder on the CPU. A real 20 GB card was not tried.
+
+**Is Vidu S3 Editing Mini real time on one GPU?** No. On one card a 6 s clip took about 100 to 115 s, because the models are loaded again for every request and the pipeline runs its stages one after the other. The authors' real-time numbers are for several GPUs; we did not test streaming.
+
+**Can I use Vidu S3 commercially?** Only inside the license's "Applicable Territory", which excludes the EU, the UK, the US and South Korea unless you get a separate written authorization. Above USD 1,000,000 of annual revenue you must ask the licensor, commercial products must display "Vidu S3" and the AI-generated marks must stay.
+
+## Read more
+
+<LinkCard title="Full write-up: Vidu S3 Editing Mini on one card" href="https://inferencekey.com/research/vidu-s3-editing-mini-one-card" description="Our clip with and without a reference image, the authors' example, the memory ladder and the license limits." />
+<LinkCard title="Video: re-dress a recorded presenter without a reshoot" href="https://youtu.be/jGnNNo1O_nw" description="The edits side by side, the timings and the GPU sizes on screen." />
+<LinkCard title="Vidu S3 on Hugging Face" href="https://huggingface.co/GensPI/Vidu-S3" description="The authors' model card, weights and licence." />

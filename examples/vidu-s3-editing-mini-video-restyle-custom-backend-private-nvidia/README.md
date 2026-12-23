@@ -29,6 +29,9 @@ Files `setup()` downloads (about 48 GB): `editing-mini/backbone/quantized`
 shard index; the decoder is never loaded) and its tokenizer; and
 `Wan2.2_VAE.pth` (2.8 GB) from `Wan-AI/Wan2.2-TI2V-5B`.
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy
+Vidu S3 Editing Mini](https://docs.inferencekey.com/en/deploy/vidu-s3-editing-mini/).
+
 ## What we measured (2026-12-23)
 
 | Step | RTX 6000 Ada 48 GB | RTX 4090 24 GB |
