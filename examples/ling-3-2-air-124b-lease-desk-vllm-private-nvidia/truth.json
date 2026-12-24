@@ -1,0 +1,55 @@
+{
+ "mismatches": [
+  {
+   "unit": "2A",
+   "field": "monthly_rent",
+   "on_scan": 3125,
+   "in_lease": 3215
+  },
+  {
+   "unit": "3B",
+   "field": "deposit",
+   "on_scan": 3290,
+   "in_lease": 4935
+  },
+  {
+   "unit": "4A",
+   "field": "index_cap",
+   "on_scan": 3.5,
+   "in_lease": 2.5
+  },
+  {
+   "unit": "5B",
+   "field": "lease_end",
+   "on_scan": "28/02/2028",
+   "in_lease": "31/08/2028"
+  }
+ ],
+ "total_monthly_rent_on_scan": 24480,
+ "long_lease": {
+  "questions": [
+   "How much notice does the Tenant need to give to use the break option, when can it be used, and on what condition?",
+   "What is the cap on the Tenant's service charge contribution, and what is outside the cap?",
+   "What happens to the rent if the central heating fails, and what is the maximum reduction?"
+  ],
+  "expect": [
+   [
+    "210",
+    "third"
+   ],
+   [
+    "14.60",
+    "law"
+   ],
+   [
+    "2",
+    "40"
+   ]
+  ],
+  "clauses": [
+   23,
+   51,
+   74
+  ]
+ }
+}
