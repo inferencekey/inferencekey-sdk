@@ -63,6 +63,8 @@ LING_VARIANT=gguf LING_EXTRA_ARGS="--n-cpu-moe 25 -t 8" python main.py
 
 The 20 GB runs below used a patched llama.cpp; see "Things to know".
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy Ling-3.2-air](https://docs.inferencekey.com/en/deploy/ling-3-2-air/).
+
 ## What we measured (2026-12-24)
 
 Through the InferenceKey endpoint, the authors' sampling (temperature 1.0,

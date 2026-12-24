@@ -1,0 +1,240 @@
+---
+title: How to deploy Ling-3.2-air
+description: "Deploy Ling-3.2-air (124B, text and images) on one 96 GB GPU, or 20 GB plus RAM: self-hosted or on InferenceKey. Tested on RTX PRO 6000, A40, A4500."
+sidebar:
+  label: Ling-3.2-air (multimodal MoE)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Ling-3.2-air** by inclusionAI (MIT) is an open mixture-of-experts model with 124B parameters in total and 5.5B active per token. It takes text, images and video, thinks before it answers and calls tools. The authors' recipe asks for four large GPUs; this guide serves a community 4-bit build on **one** 96 GB card with vLLM, and a 2-bit GGUF build on smaller cards with llama.cpp. There are two ways, both from the same InferenceKey SDK example: **self-hosted**, running the engine by hand, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-24 on an RTX PRO 6000 Blackwell 96 GB, an A40 48 GB and an RTX A4500 20 GB.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU, 4-bit build** | One RTX PRO 6000 Blackwell 96 GB (real card, 91,122 MiB at peak). We did not try this build on anything smaller. |
+| **GPU, 2-bit build** | A 48 GB card holds all of it (real A40, 36,649 MiB at peak). The smallest real card that passed is an RTX A4500 20 GB with the experts of 25 layers in system RAM (18,401 MiB). Targets of 24, 16 and 8 GB were only emulated on those two cards, by moving more experts to RAM. |
+| **System RAM** | Only for the 2-bit build with experts in RAM: about 41 GiB at peak with all of them there. |
+| **Disk** | 77.9 GB for the 4-bit weights, or 38.43 GB for the 2-bit GGUF plus its vision projector, and room for the engine. |
+| **Runtime, 4-bit** | Linux x86_64, Python 3.12, a CUDA 13 driver (we ran 595.112.07). vLLM is the nightly `0.33.0rc1.dev806+ga2bcb5657` that the model card names, which is not on PyPI; `prepare_worker.sh` installs it with torch 2.14.0+cu130 and transformers 5.22.1. |
+| **Runtime, 2-bit** | The prebuilt llama.cpp `b13683` for CUDA 13.5; `prepare_worker_gguf.sh` installs it. Drivers we ran: 595.112.13 and 580.142. |
+| **Inputs** | Text and images through the OpenAI chat API. The model also takes video, which we did not try. |
+| **Licence** | MIT, for the original and for both community builds ([primitive-ai](https://huggingface.co/primitive-ai/Ling-3.2-air-NVFP4A16), 4-bit, and [bartowski](https://huggingface.co/bartowski/Ling-3.2-air-GGUF), 2-bit). The GGUF publisher labels IQ2_XXS "Very low quality". |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/main.py) | Deploys the model on InferenceKey with `ensure()`, waits until ready, asks a short question, runs three graded office tasks (scanned rent roll, long lease, tenant request with tools) and deletes the workload. |
+| [`prepare_worker.sh`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/prepare_worker.sh) | One-time setup for the 4-bit build: a virtual environment with the exact vLLM nightly. |
+| [`prepare_worker_gguf.sh`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/prepare_worker_gguf.sh) | One-time setup for the 2-bit build: prebuilt llama.cpp plus the CUDA runtime libraries of the same release. |
+| [`rent-roll-scan.png`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/rent-roll-scan.png) | Synthetic input: a tilted, noisy scan of a rent roll. |
+| [`lease-extracts.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/lease-extracts.txt) | Synthetic input: the ten lease extracts the scan is checked against. |
+| [`long-lease.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/long-lease.txt) | Synthetic input: one 18,095-token lease with three buried clauses. |
+| [`truth.json`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/truth.json) | The right answers, used to grade every run. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/.env.example) | The variables `main.py` reads, including the variant, context and extra engine arguments. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/requirements.txt) | Client side: `requests`, and a note on the SDK build. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/.gitignore) | Keeps `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/README.md) | Compatibility, every number we measured, the GPU ladder and the troubleshooting table. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+This path runs the engine directly: vLLM serves an OpenAI-compatible API on your own machine, with no account and no platform. The SDK comes in on Option 2.
+
+<Steps>
+
+1. Build the vLLM environment with the example's script. `INFERENCEKEY_RUNTIME_DIR` puts it in a folder you own instead of `/opt/inferencekey`:
+
+   ```bash
+   INFERENCEKEY_RUNTIME_DIR=$HOME/ling bash prepare_worker.sh
+   . $HOME/ling/venvs/vllm-eae8fd15aeccd10f/bin/activate   # puts vllm and ninja on PATH
+   ```
+
+2. Start vLLM with the example's command. It is the model card's command plus `--max-num-seqs 64`; without that cap it did not start on our 96 GB card. The first start downloads the 77.9 GB of weights:
+
+   ```bash
+   vllm serve primitive-ai/Ling-3.2-air-NVFP4A16 --revision 3a78e58506316b5b9b7d06037910c3f4abdd291f \
+     --trust-remote-code --max-model-len 32768 --gpu-memory-utilization 0.92 --max-num-seqs 64 \
+     --reasoning-parser ling3 --enable-auto-tool-choice --tool-call-parser ling3 \
+     --host 127.0.0.1 --port 8000
+   ```
+
+3. Wait until `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/health` prints 200, then ask the example's short question with the OpenAI client and the authors' sampling:
+
+   ```python
+   from openai import OpenAI
+
+   client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="unused")
+   r = client.chat.completions.create(
+       model="primitive-ai/Ling-3.2-air-NVFP4A16",
+       messages=[{"role": "user", "content": "A rent of EUR 2,215 rises 2 percent. What is the new rent? One short sentence."}],
+       max_tokens=4000, temperature=1.0, top_p=0.95, extra_body={"top_k": 20},
+   )
+   print(r.choices[0].message.content)
+   ```
+
+4. The answer is in `content` (in our run on InferenceKey: "The new rent is EUR 2,259.30."). `--reasoning-parser ling3` splits the thinking into a separate field. Images go in as `image_url` parts, and with `tools=[...]` the model answers with OpenAI `tool_calls`.
+
+</Steps>
+
+On a smaller card, serve the 2-bit build with llama.cpp instead:
+
+```bash
+INFERENCEKEY_RUNTIME_DIR=$HOME/ling bash prepare_worker_gguf.sh
+
+# 48 GB card, everything on the GPU. On a 20 GB card add: --n-cpu-moe 25 -t 8
+$HOME/ling/llamacpp/b13683/llama-server -hf bartowski/Ling-3.2-air-GGUF:IQ2_XXS --alias ling-3.2-air \
+  -ngl 999 -fa on -c 32768 -np 1 --jinja --temp 1.0 --top-p 0.95 --top-k 20 \
+  --host 127.0.0.1 --port 8000
+```
+
+The same client works against it with `model="ling-3.2-air"`.
+
+<Aside type="note">
+The same `vllm serve` command ran on 2026-12-24 through the InferenceKey worker (which adds host and port) on a real RTX PRO 6000 Blackwell, in the environment that `prepare_worker.sh` built on that machine. The `llama-server` command also ran through the worker: on the A40 with this stock `b13683`, and on the RTX A4500 with a patched `b13683` (see Troubleshooting). All our requests went through the InferenceKey endpoint. We did not start either engine by hand outside the worker, and we did not run the OpenAI client snippet against a bare server.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same command runs on your registered NVIDIA worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. On the worker host, once, as the user the worker runs as. The worker then finds vLLM already installed and skips its own install:
+
+   ```bash
+   bash prepare_worker.sh
+   ```
+
+2. On your machine, fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`, scopes `workload:read`, `workload:write` and `assignment:write`), a data-plane key (`ik_live_`) scoped to this workload, your project slug and your worker id. See [Tokens](/en/quickstart/tokens/). Install the SDK as the [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/README.md#run) says.
+
+   ```bash
+   cp .env.example .env
+   pip install -r requirements.txt
+   set -a; . ./.env; set +a
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until vLLM serves, lets the worker take 32 requests at once, runs the calls, saves `outputs/answers.json` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py
+   ```
+
+   For a smaller card, run `prepare_worker_gguf.sh` on the worker instead and pick the 2-bit variant:
+
+   ```bash
+   # 48 GB card, everything on the GPU
+   LING_VARIANT=gguf python main.py
+   # 20 GB card, experts of 25 layers in system RAM
+   LING_VARIANT=gguf LING_EXTRA_ARGS="--n-cpu-moe 25 -t 8" python main.py
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` for the built-in `vllm` backend, with `vllm_version` pinned. This is the default 4-bit variant; the file also holds the `llamacpp` one:
+
+```python
+import os
+
+from inferencekey import (
+    Backend,
+    DataClient,
+    ExecutionPolicy,
+    InferenceKeyError,
+    ManagementClient,
+    WorkloadSpec,
+)
+
+CONTEXT = int(os.environ.get("LING_CONTEXT", "32768"))
+PARALLEL = int(os.environ.get("LING_PARALLEL", "32"))
+
+MODEL = "primitive-ai/Ling-3.2-air-NVFP4A16"
+REVISION = "3a78e58506316b5b9b7d06037910c3f4abdd291f"
+VLLM_VERSION = "0.33.0rc1.dev806+ga2bcb5657"
+COMMAND = (
+    f"vllm serve {MODEL} --revision {REVISION} --trust-remote-code "
+    f"--max-model-len {CONTEXT} --gpu-memory-utilization {os.environ.get('LING_GPU_UTIL', '0.92')} "
+    f"--max-num-seqs {max(PARALLEL, 64)} "
+    "--reasoning-parser ling3 --enable-auto-tool-choice --tool-call-parser ling3"
+)
+
+mgmt = ManagementClient.from_env()
+spec = WorkloadSpec(
+    name="Ling-3.2-air 124B",
+    slug="ling-3-2-air",
+    model=MODEL,
+    backend=Backend.VLLM,
+    command=COMMAND,
+    vllm_version=VLLM_VERSION,
+    task_type="text2text",
+    # Pin to your NVIDIA worker. Never hard-code the id.
+    worker_id=os.environ["IK_WORKER_ID"],
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is an OpenAI chat request to `POST {base}/endpoint/{project}/ling-3-2-air/v1/chat/completions` with the `ik_live_` key, or `DataClient.from_env().endpoint("ling-3-2-air").generate_text(...)` from the SDK. [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/main.py) has the full requests: an image with text, a long document and a tool loop. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/README.md#run) has the run options.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-24, real cards, through the endpoint, 32K context, the authors' sampling, thinking on. The tasks are three small office jobs on synthetic data, graded by code; they are not a benchmark.
+
+| | RTX PRO 6000 96 GB | A40 48 GB | RTX A4500 20 GB |
+| --- | --- | --- | --- |
+| Build | 4-bit NVFP4A16, vLLM | 2-bit IQ2_XXS, llama.cpp, all on the GPU | 2-bit IQ2_XXS, experts of 25 layers in RAM |
+| GPU memory at peak | 91,122 MiB | 36,649 MiB | 18,401 MiB |
+| One request alone | 117 to 124 tok/s | 97.1 to 97.8 tok/s | 41.4 to 44.3 tok/s |
+| Ready, weights and engine already on disk | 174.7 s | 18.0 to 20.9 s | 11.7 to 21.4 s |
+| 18,095-token lease, first read | 10.0 s (speed tests running at the same time) | 17.1 and 18.1 s | 67.8 s |
+| Graded runs right | 18 of 18 | 20 of 22 | 8 of 8 |
+
+Smaller memory targets, **emulated** by keeping more experts in system RAM (no hard cap, and no real card of these sizes was tried):
+
+| Target | Setting | Measured on | GPU peak | Speed | Right |
+| --- | --- | --- | --- | --- | --- |
+| 24 GB | `--n-cpu-moe 18 -t 7` | A40 | 23,932 MiB | 41.8 tok/s | 3 of 3 |
+| 16 GB | `--n-cpu-moe 27 -t 7` | A40 | 16,999 MiB (over 16 GB) | 30.7 tok/s | 2 of 3 |
+| 16 GB | `--n-cpu-moe 30 -t 8` | RTX A4500 | 14,685 MiB | 39.1 tok/s | 4 of 4 |
+| 8 GB | `--n-cpu-moe 42 -t 8` | RTX A4500 | 5,087 MiB | 31.3 tok/s | 4 of 4 |
+
+- With many requests at once, the RTX PRO 6000 gave 434 tok/s in all with 8 and 1,160 tok/s with 32 (50-token prompts, 512 tokens out).
+- The 2-bit build got 41 of 44 graded runs right over all settings. In one of the three misses it told a tenant that the contractor was sent and the rent credited **without calling either tool**. Check that the action happened before you trust the reply.
+- With experts in RAM the CPU matters as much as the card: the A4500 host had a Core i5-14600KF, the A40 host a slice of a Xeon Gold 6342.
+- Long prompts are slow on the small card: 48.5 s to the first token for the 18K-token lease on the RTX A4500.
+
+## Troubleshooting
+
+- **`max_num_seqs (1024) exceeds available Mamba cache blocks (632)`: the sequences are not capped.** The model card's command stopped after 199 s on our 96 GB card. Keep `--max-num-seqs 64`, or lower it. On InferenceKey the panel only shows `bootstrap step failed`; the reason is in the vLLM log on the worker.
+- **The worker tries to install vLLM and fails: the nightly is not on PyPI.** Run `prepare_worker.sh` on the worker first, as the user the worker runs as.
+- **The 2-bit server starts but is very slow, with 0 MiB on the GPU: the CUDA runtime libraries are missing.** llama.cpp then runs on the CPU without an error. Run `prepare_worker_gguf.sh` again; it installs both parts.
+- **The 2-bit build falls into repetition loops as the context grows: a llama.cpp bug.** Issue [#33079](https://github.com/ggml-org/llama.cpp/issues/33079), open on 2026-12-24, reports it for Ling 3.x VL GGUFs and includes a patch. All our runs with experts in RAM used the patched build; our sample is too small to show how much it helps. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia/README.md#things-to-know) says how to build it.
+- **Out of memory on a small card: too many experts on the GPU.** Raise `--n-cpu-moe`.
+
+## FAQ
+
+**How much GPU memory does Ling-3.2-air need?** The 4-bit build peaked at 91,122 MiB on a 96 GB card with a 32K context. The 2-bit GGUF peaked at 36,649 MiB with everything on the GPU, and at 18,401 MiB with the experts of 25 layers in system RAM.
+
+**Does Ling-3.2-air run on a 24 GB card?** We did not try a real one. The 2-bit build ran on a real 20 GB RTX A4500 at 41.4 to 44.3 tok/s with part of the experts in system RAM, and a setting for 24 GB peaked at 23,932 MiB on an A40, which leaves almost no margin.
+
+**Can I use Ling-3.2-air commercially?** The model card and both community builds list the MIT licence, which allows commercial use.
+
+**Does Ling-3.2-air work with the OpenAI API?** Yes. vLLM and llama.cpp both serve `/v1/chat/completions`; we used it with images, streaming and tool calls through the InferenceKey endpoint.
+
+## Read more
+
+<LinkCard title="Full write-up: Ling-3.2-air on one 96 GB card" href="https://inferencekey.com/research/ling-3-2-air-96gb-card" description="The lease desk test, both builds side by side, the memory ladder and what went wrong." />
+<LinkCard title="Video: Ling-3.2-air answers tenants on one GPU" href="https://www.youtube.com/watch?v=qNamuMWSd6w" description="The deploy and the three office tasks, with the numbers on screen." />
+<LinkCard title="The example on GitHub" href="https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/ling-3-2-air-124b-lease-desk-vllm-private-nvidia" description="main.py, the setup scripts, the inputs and every number we measured." />
+<LinkCard title="Ling-3.2-air on Hugging Face" href="https://huggingface.co/inclusionAI/Ling-3.2-air" description="The authors' model card, weights and licence." />
+<LinkCard title="Ling-3.2-air-NVFP4A16 on Hugging Face" href="https://huggingface.co/primitive-ai/Ling-3.2-air-NVFP4A16" description="The 4-bit community build this guide serves on one card." />
