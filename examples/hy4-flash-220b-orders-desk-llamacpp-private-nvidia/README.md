@@ -95,9 +95,15 @@ prompts. A slower disk may behave differently.
 in both runs, first word after 30.5 and 37.2 s. That file is not included.
 
 **Quality.** With `-ub 2048`, every graded run was right: 14 of 14 on the PRO
-6000 at 4 bits and 5 of 5 on the RTX 4090 at 2 bits. All four board pages
-showed the right totals. These are small tasks on synthetic data, not a
-benchmark, and too few runs to say that 2 bits costs nothing.
+6000 at 4 bits and 5 of 5 on the RTX 4090 at 2 bits (scan, agreement and
+agent). These are small tasks on synthetic data, not a benchmark, and too few
+runs to say that 2 bits costs nothing.
+
+**The board is the weak spot.** All four pages showed the right totals and the
+right line chart, but in two of them the bar chart had **no bars**: one of
+three pages at 4 bits (a sign error gave the bars a negative height) and the
+only page at 2 bits (a variable name used twice gave `NaN` positions). Both
+were written with thinking off. Look at the page before you share it.
 
 ## Which GPU do I need?
 

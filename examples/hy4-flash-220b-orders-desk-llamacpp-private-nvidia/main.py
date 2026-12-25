@@ -175,7 +175,8 @@ def grade_scan(text: str) -> dict:
 
 def run_board(url: str, key: str) -> dict:
     """A CSV in, a finished web page out. Open outputs/board.html to see it.
-    Thinking is off here: with it on, our run had written no page after 14,000 tokens."""
+    Thinking is off here: with it on, our run had written no page after 14,000 tokens.
+    The grade only says the page is complete: look at the charts, two of our four pages had no bars."""
     r = chat(url, key, [{"role": "user", "content": BOARD_PROMPT + (HERE / "deliveries.csv").read_text()}], effort="no_think", max_tokens=24000)
     m = re.search(r"<!doctype html.*</html>", r["content"], re.S | re.I)
     page = m.group() if m else ""
