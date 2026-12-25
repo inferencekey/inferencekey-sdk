@@ -1,0 +1,67 @@
+{
+ "mismatches": [
+  {
+   "line": "2",
+   "field": "quantity",
+   "on_note": 180,
+   "in_order": 210
+  },
+  {
+   "line": "6",
+   "field": "unit_price",
+   "on_note": 112.0,
+   "in_order": 98.0
+  },
+  {
+   "line": "8",
+   "field": "part_number",
+   "on_note": "HM-18842",
+   "in_order": "HM-18824"
+  },
+  {
+   "line": "9",
+   "field": "best_before",
+   "on_note": "30/06/2030",
+   "in_order": "31/12/2030"
+  }
+ ],
+ "total_pieces_on_note": 1063,
+ "board": {
+  "deliveries": 4600,
+  "on_time_pct": 89.8,
+  "goods_value_eur": 1068902,
+  "by_carrier": {
+   "Fjordline": 95.1,
+   "Kestrel Freight": 91.8,
+   "Osprey Vans": 87.0,
+   "Tern Parcel": 93.8,
+   "Gannet Cargo": 79.0
+  },
+  "worst": "Gannet Cargo"
+ },
+ "agreement": {
+  "questions": [
+   "How often and by how much may the Supplier raise prices, and with what notice?",
+   "Is there a minimum order value, and for which items?",
+   "What does the Supplier owe for a late delivery, and what is the maximum?"
+  ],
+  "expect": [
+   [
+    "3.4",
+    "95"
+   ],
+   [
+    "1,750"
+   ],
+   [
+    "1.5",
+    "12"
+   ]
+  ],
+  "clauses": [
+   23,
+   51,
+   74
+  ]
+ }
+}

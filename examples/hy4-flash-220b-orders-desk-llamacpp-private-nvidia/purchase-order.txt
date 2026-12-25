@@ -1,0 +1,29 @@
+PURCHASE ORDER PO-5521, LINE 1: Bilge pump 12 V.
+The item does not expire. We order 24 pieces. The part number is HM-20418. The agreed unit price is EUR 61.50.
+
+PURCHASE ORDER PO-5521, LINE 2: Anode, zinc, 1.2 kg.
+We order 210 pieces. The agreed unit price is EUR 9.80. The item does not expire. The part number is HM-11873.
+
+PURCHASE ORDER PO-5521, LINE 3: Epoxy primer 2.5 L.
+The agreed unit price is EUR 47.25. The best-before date on the packs is 31/10/2027. The part number is HM-55290. We order 36 pieces.
+
+PURCHASE ORDER PO-5521, LINE 4: Shackle, bow, 10 mm.
+The part number is HM-30766. We order 400 pieces. The agreed unit price is EUR 3.15. The item does not expire.
+
+PURCHASE ORDER PO-5521, LINE 5: Navigation light LED.
+We order 48 pieces. The item does not expire. The part number is HM-41035. The agreed unit price is EUR 38.90.
+
+PURCHASE ORDER PO-5521, LINE 6: Antifouling red 5 L.
+The part number is HM-55317. We order 30 pieces. The agreed unit price is EUR 98.00. The best-before date on the packs is 31/05/2027.
+
+PURCHASE ORDER PO-5521, LINE 7: Mooring line 14 mm.
+The item does not expire. We order 75 pieces. The part number is HM-62204. The agreed unit price is EUR 27.60.
+
+PURCHASE ORDER PO-5521, LINE 8: Fuel filter insert.
+The agreed unit price is EUR 14.35. We order 160 pieces. The part number is HM-18824. The item does not expire.
+
+PURCHASE ORDER PO-5521, LINE 9: Flare kit, coastal.
+The agreed unit price is EUR 84.70. The part number is HM-70951. The best-before date on the packs is 31/12/2030. We order 20 pieces.
+
+PURCHASE ORDER PO-5521, LINE 10: Impeller, neoprene.
+The best-before date on the packs is 31/12/2028. The agreed unit price is EUR 18.20. We order 90 pieces. The part number is HM-33620.
