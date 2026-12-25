@@ -65,6 +65,9 @@ HY4_QUANT=IQ2_M HY4_ENGRAM=disk HY4_CONTEXT=32768 \
   HY4_EXTRA_ARGS="--n-cpu-moe 30 -t 12" python main.py
 ```
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy
+Hy4 Flash](https://docs.inferencekey.com/en/deploy/hy4-flash/).
+
 ## What we measured (2026-12-25)
 
 Through the InferenceKey endpoint, with Tencent's sampling (temperature 0.9,
