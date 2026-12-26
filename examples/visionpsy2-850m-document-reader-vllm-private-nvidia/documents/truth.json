@@ -1,0 +1,60 @@
+{
+  "invoice-01-clean.jpg": {
+    "kind": "invoice",
+    "fields": {
+      "supplier": "Harrow Lane Dairy Ltd",
+      "invoice_number": "HLD-209410",
+      "invoice_date": "2026-09-21",
+      "due_date": "2026-10-05",
+      "po_number": "RF-29319",
+      "currency": "GBP",
+      "subtotal": 4254.62,
+      "vat": 425.46,
+      "total": 4680.08
+    }
+  },
+  "invoice-02-photo.jpg": {
+    "kind": "invoice",
+    "fields": {
+      "supplier": "Olivares e Hijos S.L.",
+      "invoice_number": "OH-250784",
+      "invoice_date": "2026-11-11",
+      "due_date": "2026-12-11",
+      "po_number": "RF-23692",
+      "currency": "EUR",
+      "subtotal": 4136.66,
+      "vat": 827.33,
+      "total": 4963.99
+    }
+  },
+  "invoice-11-photo.jpg": {
+    "kind": "invoice",
+    "fields": {
+      "supplier": "Casa Bruna Conserve S.r.l.",
+      "invoice_number": "CBC-351214",
+      "invoice_date": "2026-10-31",
+      "due_date": "2026-11-30",
+      "po_number": "RF-21879",
+      "currency": "EUR",
+      "subtotal": 8584.83,
+      "vat": 429.24,
+      "total": 9014.07
+    }
+  },
+  "receipt-2.jpg": {
+    "kind": "receipt",
+    "fields": {
+      "merchant": "Station Cafe",
+      "date": "2026-12-05",
+      "time": "12:56",
+      "total": 64.85,
+      "payment_method": "VISA",
+      "items": 6
+    }
+  },
+  "chart-1.png": {
+    "kind": "chart",
+    "question": "What is the value of Waste in Oct? Reply with the number only.",
+    "answer": 212
+  }
+}
