@@ -1,0 +1,247 @@
+---
+title: How to deploy VisionPsy2
+description: "Deploy VisionPsy2-850M, a 0.85B document reader, on one NVIDIA GPU with vLLM or llama.cpp, self-hosted or on InferenceKey. Tested on RTX 3080 and RTX 2000 Ada."
+sidebar:
+  label: VisionPsy2-850M (document reader)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**VisionPsy2-850M** by Tether AI Research (Apache-2.0) is an 0.85B vision-language model: a picture and a question go in, text comes out. It was post-trained from Qwen3.5-0.8B for documents, charts and photos, and it runs on stock vLLM or llama.cpp with no custom code. This guide deploys it as an invoice and receipt reader in two ways: **self-hosted**, running the engine yourself, and **on InferenceKey**, with the SDK's `ensure()`. We tested it on 2026-12-26 on a real RTX 2000 Ada 16 GB and a real RTX 3080 10 GB.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU. The smallest real card we tried is an RTX 3080 10 GB, and it passed on both engines. With vLLM limited to about 4 GB of the 16 GB card (3,992 MiB peak) the answers were as good, but that is an emulated limit, not a real 4 GB card. The 4-bit build on llama.cpp used 2,636 MiB with one 8,192-token slot. It also runs without a GPU, at about 25 s per page on 8 threads of an EPYC 7443. |
+| **Disk** | 1.7 GB for the BF16 weights, or 0.46 GB plus a 0.11 GB image encoder for the 4-bit GGUF. The vLLM environment comes on top. |
+| **Runtime** | A CUDA 13 driver (we ran 580.95.05 and 595.112.13). vLLM 0.35.0 on Python 3.12, or the prebuilt llama.cpp b13710. |
+| **Inputs** | One page per request, as a JPEG or PNG, placed before the question in the message. |
+| **Licence** | Apache-2.0. The authors release it for research and educational exploration, say it can hallucinate on very dense documents and long multi-step math, and advise against safety-critical use without human oversight. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/visionpsy2-850m-document-reader-vllm-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, reads every page in `documents/`, grades each answer and writes `outputs/invoices.csv` with a check on the amounts. |
+| [`prepare_worker.sh`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/prepare_worker.sh) | Only for llama.cpp: installs the prebuilt b13710 release with the CUDA runtime libraries of the same release. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/requirements.txt) | What `main.py` needs on your machine (`requests`, plus the SDK). |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/.env.example) | The variables `main.py` reads, with placeholders, and the options for each engine. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/.gitignore) | Keeps `.env` and `outputs/` out of git. |
+| [`documents/invoice-01-clean.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/documents/invoice-01-clean.jpg) | A clean invoice page. All the documents are synthetic and all the names fictional. |
+| [`documents/invoice-02-photo.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/documents/invoice-02-photo.jpg) | An invoice as a simulated phone photo. |
+| [`documents/invoice-11-photo.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/documents/invoice-11-photo.jpg) | The photo-style invoice whose subtotal the model misreads. |
+| [`documents/receipt-2.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/documents/receipt-2.jpg) | A till receipt. |
+| [`documents/chart-1.png`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/documents/chart-1.png) | A chart, with one question about it. |
+| [`documents/truth.json`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/documents/truth.json) | What is really printed on each page, used to grade the answers. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/README.md) | The run options, the request format and every number we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/visionpsy2-850m-document-reader-vllm-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+This path runs the engine directly: vLLM serves an OpenAI-compatible API on your own machine, with no account and no platform. The SDK comes in on Option 2.
+
+<Steps>
+
+1. Create a virtual environment with vLLM and the OpenAI client:
+
+   ```bash
+   python3 -m venv .venv && . .venv/bin/activate
+   pip install vllm==0.35.0 openai
+   ```
+
+2. Start vLLM with the example's command, plus a loopback host and a port. The first start downloads the 1.7 GB of weights:
+
+   ```bash
+   vllm serve qvac/VisionPsy2-850M --revision f394118eec4441c9a3f3e282402778f550ca8241 \
+     --max-model-len 16384 --max-num-seqs 4 --gpu-memory-utilization 0.85 \
+     --limit-mm-per-prompt '{"image": 1, "video": 0}' \
+     --default-chat-template-kwargs '{"enable_thinking": false}' \
+     --host 127.0.0.1 --port 8000
+   ```
+
+   vLLM reserves the share of the card you give it. To leave room for something else, lower `--gpu-memory-utilization`: 0.23 of the 16 GB card was enough in our test.
+
+3. Wait until `curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8000/health` prints 200, then ask about the example's receipt. The image goes before the text and the temperature is 0, as the authors recommend:
+
+   ```python
+   import base64
+   from openai import OpenAI
+
+   client = OpenAI(base_url="http://127.0.0.1:8000/v1", api_key="unused")
+   image = base64.b64encode(open("documents/receipt-2.jpg", "rb").read()).decode()
+   r = client.chat.completions.create(
+       model="qvac/VisionPsy2-850M",
+       messages=[{"role": "user", "content": [
+           {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{image}"}},
+           {"type": "text", "text": "What is the total?"},
+       ]}],
+       max_tokens=1500, temperature=0,
+   )
+   print(r.choices[0].message.content)
+   ```
+
+4. The answer is in `content`. The receipt's total is 64.85; in our run the 4-bit build added up the items before giving it. To get JSON fields instead, use `INVOICE_PROMPT` or `RECEIPT_PROMPT` from [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/main.py), and its `parse()`, `day()` and `amounts_add_up()` functions to repair the JSON, convert the dates and check the amounts.
+
+</Steps>
+
+For the 4-bit build, serve the authors' GGUF with llama.cpp instead. `INFERENCEKEY_RUNTIME_DIR` puts the engine in a folder you own instead of `/opt/inferencekey`:
+
+```bash
+INFERENCEKEY_RUNTIME_DIR=$HOME/visionpsy2 bash prepare_worker.sh
+
+BASE=https://huggingface.co/qvac/VisionPsy2-850M-GGUF/resolve/b5bc085688ccfa7000829ebfdc23dee970940b05
+$HOME/visionpsy2/llamacpp/b13710/llama-server \
+  -mu $BASE/VisionPsy2-850M-q4_k_m-imat.gguf -mmu $BASE/mmproj-VisionPsy2-850M-q8.gguf \
+  -ngl 99 -c 65536 -np 4 -b 4096 -ub 4096 --jinja \
+  --image-min-tokens 64 --image-max-tokens 16384 \
+  --chat-template-kwargs '{"enable_thinking": false}' \
+  --host 127.0.0.1 --port 8000
+```
+
+The same client works against it. To run without a GPU, use `-ngl 0 -c 8192 -np 1` and add `--device none --no-mmproj-offload -t 8`.
+
+<Aside type="note">
+Both GPU commands ran on 2026-12-26 through the InferenceKey worker, which adds the port, on a real RTX 2000 Ada and a real RTX 3080. We did not start them by hand on a GPU. What we did run by hand, the same day, is the llama.cpp path without a GPU: the b13710 CPU release (`ubuntu-x64`, downloaded directly, not with `prepare_worker.sh`) with the 4-bit GGUF and the no-GPU flags above. `/health` answered 200, the Python client above got 64.85 for the receipt, and the five example pages gave the same right and wrong fields as the 4-bit build on the GPU. We did not run the client against a bare vLLM server.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same command runs on your registered NVIDIA worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`, scopes `workload:read`, `workload:write` and `assignment:write`), a data-plane key (`ik_live_`) scoped to this workload, your project slug and your worker id. See [Tokens](/en/quickstart/tokens/). Install the SDK as the [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/README.md#run) says.
+
+   ```bash
+   cp .env.example .env
+   pip install -r requirements.txt
+   set -a; . ./.env; set +a
+   ```
+
+2. Deploy and call it. The worker installs vLLM 0.35.0 by itself. `main.py` runs `ensure()`, waits until the engine serves, lets the worker take 4 requests at once, reads the pages, saves `outputs/invoices.csv` and `outputs/answers.json`, and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py
+   ```
+
+3. For the 4-bit build on llama.cpp, prepare the worker once, as the user the worker runs as, and pick the other engine:
+
+   ```bash
+   # on the worker host
+   bash prepare_worker.sh
+   # on your machine
+   VP_ENGINE=llamacpp python main.py
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` for a built-in backend. This is the default vLLM variant; the file also holds the `llamacpp` one:
+
+```python
+import os
+
+from inferencekey import (
+    Backend,
+    ExecutionPolicy,
+    InferenceKeyError,
+    ManagementClient,
+    WorkloadSpec,
+)
+
+MODEL = "qvac/VisionPsy2-850M"
+REVISION = "f394118eec4441c9a3f3e282402778f550ca8241"
+VLLM_VERSION = os.environ.get("VP_VLLM_VERSION", "0.35.0")
+CONTEXT = int(os.environ.get("VP_CONTEXT", "16384"))
+PARALLEL = int(os.environ.get("VP_PARALLEL", "4"))
+SLUG = os.environ.get("VP_SLUG", "visionpsy2-850m")
+
+# The worker adds host and port; do not hard-code --port. Thinking is off on both
+# engines: the authors trained and measured the model that way.
+NO_THINKING = """'{"enable_thinking": false}'"""
+COMMAND = (
+    f"vllm serve {MODEL} --revision {REVISION} --max-model-len {CONTEXT} --max-num-seqs {PARALLEL} "
+    f"--gpu-memory-utilization {os.environ.get('VP_GPU_UTIL', '0.85')} "
+    """--limit-mm-per-prompt '{"image": 1, "video": 0}' """
+    f"--default-chat-template-kwargs {NO_THINKING}"
+)
+
+mgmt = ManagementClient.from_env()
+spec = WorkloadSpec(
+    name="VisionPsy2-850M",
+    slug=SLUG,
+    model=MODEL,
+    backend=Backend.VLLM,
+    command=COMMAND,
+    task_type="text2text",
+    # Pin to your NVIDIA worker. Never hard-code the id.
+    worker_id=os.environ["IK_WORKER_ID"],
+    execution_policy=ExecutionPolicy.FIXED,
+    vllm_version=VLLM_VERSION,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is an OpenAI chat request to `POST {base}/endpoint/{project}/visionpsy2-850m/v1/chat/completions` with the `ik_live_` key, `model: "default"` and the image as a data URL. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/visionpsy2-850m-document-reader-vllm-private-nvidia/README.md#run) has a full `curl` request.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-26, temperature 0, thinking off. "One invoice" is one request at a time; the last column is four at a time.
+
+| Hardware | Configuration | Peak GPU memory | One invoice | Four at a time |
+| --- | --- | --- | --- | --- |
+| RTX 2000 Ada 16 GB (real) | vLLM BF16, memory share 0.85 | 14,012 MiB | 1.6 s | 101 pages/min |
+| RTX 3080 10 GB (real) | vLLM BF16, memory share 0.85 | 8,289 MiB | 1.1 s | 114 pages/min |
+| 8 GB limit (emulated on the 16 GB card) | vLLM BF16, memory share 0.45 | 7,336 MiB | 1.5 s | 101 pages/min |
+| 6 GB limit (emulated on the 16 GB card) | vLLM BF16, memory share 0.34 | 5,734 MiB | 1.5 s | 103 pages/min |
+| 4 GB limit (emulated on the 16 GB card) | vLLM BF16, memory share 0.23 | 3,992 MiB | 1.6 s | 86 pages/min |
+| RTX 3080 10 GB (real) | llama.cpp 4-bit, 4 slots of 16K | 3,577 MiB | 1.3 s | 166 pages/min |
+| RTX 2000 Ada 16 GB (real) | llama.cpp 4-bit, 4 slots of 16K | 3,432 MiB | 1.6 s | 159 pages/min |
+| RTX 2000 Ada 16 GB (real) | llama.cpp 4-bit, 1 slot of 8K | 2,636 MiB | 1.6 s | not measured |
+| No GPU, 8 threads of an EPYC 7443 | llama.cpp 4-bit, 1 slot of 8K | 0 | 25 s | not measured |
+
+vLLM's peak is the share it was given, not what the model needs.
+
+- **Invoices:** 215 of 216 fields right on 24 pages with the prompt in `main.py`, both in BF16 and at 4 bits. With a plainer prompt it was 211 (BF16) and 204 (4-bit).
+- **The one miss matters:** on a photo-style page it read `€8,584.83` as `68584.83`, the euro sign taken for a 6. It happened on both cards and on both engines. Checking that subtotal plus VAT gives the total catches it.
+- **Against Qwen3.5-2B** (BF16, same prompts): Qwen read 216 of 216 invoice fields with the clearer prompt. VisionPsy2 was ahead on chart questions (18 of 18 against 14 of 18) and took 37.3 s for the 24 invoices, one at a time, against 81.5 s.
+- **Ready times:** the first vLLM `ensure()` took 442 s on the RTX 2000 Ada and 747.5 s on the RTX 3080, mostly the pip install, then 49 to 57 s once installed. llama.cpp took 10.8 to 21.1 s with the prebuilt engine in place.
+
+All the documents were synthetic. We did not test real scans, handwriting, multi-page or very dense documents, or languages other than English.
+
+## Troubleshooting
+
+- **An amount looks plausible but is wrong.** The model can read a currency sign as a digit. Check amounts with arithmetic, as `amounts_add_up()` in `main.py` does, and send the pages that fail to a person.
+- **The supplier is your own company.** With a plain prompt the model returned the "Bill to" company on one of our invoice layouts. Say in the prompt who the supplier is, as `INVOICE_PROMPT` does.
+- **Dates do not come as `YYYY-MM-DD`.** The model mostly copies the date as printed, and the 4-bit build sometimes swapped day and month when asked to convert. Ask for dates as printed and convert them in code with `day()`.
+- **The JSON does not parse.** It sometimes writes a bare `1,316.00`. `parse()` in `main.py` repairs it.
+- **`response_format` with a JSON schema changes nothing on InferenceKey.** It had no effect through the endpoint in our test. The same request sent straight to vLLM was enforced, so it does work when you self-host vLLM.
+- **llama.cpp starts, but runs on the CPU.** The CUDA runtime libraries of the release are missing. `prepare_worker.sh` installs them and ends by listing the devices it sees.
+- **llama.cpp starts building from source on the worker.** `prepare_worker.sh` has not run there, or `VP_LLAMACPP_TAG` differs from the release it installed.
+- **llama.cpp and large pages.** An image is decoded in one micro-batch, so `-ub` must hold a full page. One of our pages is about 3,000 tokens, hence `-ub 4096`.
+- **403 `endpoint_forbidden` on InferenceKey.** Add `<project>/visionpsy2-850m` (or `<project>/*`) to the API key's `allowed_endpoints`.
+- **`max_in_flight=4: HTTP 403`.** The SDK token lacks `assignment:write`. The example still runs, one page at a time.
+
+## FAQ
+
+**How much GPU memory does VisionPsy2-850M need?** With vLLM in BF16 it worked with a limit of about 4 GB (3,992 MiB peak, emulated on a 16 GB card). The 4-bit GGUF on llama.cpp used 2,636 MiB with one 8,192-token slot. The smallest real card we tried has 10 GB.
+
+**Can VisionPsy2 run without a GPU?** Yes, with the 4-bit GGUF on llama.cpp: about 25 s per page on 8 threads of an EPYC 7443, with the same accuracy as the 4-bit build on the GPU (204 of 216 fields with the plain prompt).
+
+**Can I use VisionPsy2 commercially?** The weights are Apache-2.0, which allows commercial use. The model card says the models are released for research and educational exploration, and warns against safety-critical use without human oversight.
+
+**Does it work with the OpenAI API?** Yes. vLLM and llama.cpp both serve OpenAI chat completions, and so does the InferenceKey endpoint, with the image as a data URL. On InferenceKey the model name is `default`.
+
+## Read more
+
+<LinkCard title="Full write-up: VisionPsy2-850M reads invoices on one GPU" href="https://inferencekey.com/research/visionpsy2-tiny-document-reader-one-gpu" description="The test, the comparison with Qwen3.5-2B, the memory ladder and the misread euro sign." />
+<LinkCard title="Video: VisionPsy2-850M at the invoice desk" href="https://www.youtube.com/watch?v=4fBFQkzb1lw" description="The deploy and the invoices, with the numbers on screen." />
+<LinkCard title="VisionPsy2-850M on Hugging Face" href="https://huggingface.co/qvac/VisionPsy2-850M" description="The authors' model card, weights and licence." />

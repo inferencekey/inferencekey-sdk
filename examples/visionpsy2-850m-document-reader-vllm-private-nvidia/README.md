@@ -69,6 +69,8 @@ curl -s "$INFERENCEKEY_BASE_URL/endpoint/$INFERENCEKEY_PROJECT/visionpsy2-850m/v
        {"type": "text", "text": "What is the total?"}]}]}'
 ```
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy VisionPsy2](https://docs.inferencekey.com/en/deploy/visionpsy2/).
+
 ## Measured (2026-12-26)
 
 Fictional documents with known answers, temperature 0, thinking off. "Fields"
