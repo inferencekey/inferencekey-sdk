@@ -1,0 +1,207 @@
+---
+title: How to deploy Steppe
+description: "Deploy the Steppe 2.1 latent upscaler (2x, 4x, up to 8192 px) on one 8 GB NVIDIA GPU: self-hosted or on InferenceKey. Tested on RTX 3070 and RTX 3090."
+sidebar:
+  label: Steppe (image upscaling)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Steppe** 2.1 by TensorForger (MIT; the translators for other models' latents follow the licence of their source VAE) is a one-step image upscaler that works on latents. The AyVAE-2D codec turns an image into a 48-channel latent, a small network doubles it in one step, and the codec decodes once at the end: two passes give 4x. It keeps transparency, and it also takes the latent of an image generator (FLUX.2, FLUX.1, Qwen-Image, SDXL and others) in place of a file. This guide deploys it on one NVIDIA GPU in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-28 on an RTX 3090 24 GB and on 2026-12-29 on a real RTX 3070 8 GB.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU. 8 GB runs it as shipped, up to 8192 x 8192 (real RTX 3070: 7,569 MiB peak on the card). Under an emulated 3 GiB PyTorch memory cap on that same card it still made 4096 x 4096. A 2 GiB cap with offload made 2048 x 2560 and ran out of memory at 4096 x 4096. No real card under 8 GB was tried. |
+| **Driver** | NVIDIA driver 580 or newer (the backend installs CUDA 13.0 wheels). |
+| **Disk** | About 1.4 GB of weights for the default 500M size, plus a Python environment with torch, whose size we did not record. |
+| **Python** | The backend runs on CPython 3.10 to 3.12 with torch 2.14.1 and the authors' `steppe` package pinned to commit `cc222d13`. |
+| **Inputs** | One image per request (PNG, WebP or JPEG, under about 2 MB on InferenceKey), or one generator latent as a safetensors file. Outputs are limited to 8192 x 8192 by the backend. |
+| **Licence** | MIT for Steppe and AyVAE-2D. Translator weights follow the licence of their source VAE. The authors warn that small faces, text and repeated patterns can change. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia/backend.py) | The custom backend: downloads the weights, runs the authors' package on an image or a latent, and keeps the answer under the message size limit. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, `steppe` at the tested commit, `torch==2.14.1`, ...). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, enlarges one image 4x with the three sizes and saves the results to `outputs/`. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`sample-input.png`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia/sample-input.png) | A 512 x 640 transparent product cutout we drew (not a real product), used when you pass no image. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia/.env.example) | The variables `main.py` and `publish.py` read, with placeholders, plus the optional backend settings. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia/.gitignore) | Keeps `.env`, `dist/` and `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia/README.md) | The full request format, how to send a latent, every option and the numbers we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment and install the backend's dependencies (the SDK is the `inferencekey` line; see [Custom backends](/en/guides/custom-backends/) for how to install it today):
+
+   ```bash
+   python3.12 -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. `setup()` downloads the codec and the 500M upscaler to the Hugging Face cache, loads them and runs one small grey image, so that "ready" means loaded. The 100M and 20M sizes are fetched the first time you ask for them:
+
+   ```bash
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:SteppeBackend
+   ```
+
+3. Wait until it is ready, then send one image: a base64 file, the upscale factor (1, 2, 4 or 8, default 2) and the size of the network (`500M`, `100M` or `20M`).
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # 200 once setup() has finished
+
+   python - <<'EOF' > request.json
+   import base64, json
+   b64 = lambda p: base64.b64encode(open(p, "rb").read()).decode()
+   print(json.dumps({"id": "upscale-1", "input": {
+       "image": b64("sample-input.png"),
+       "upscale_factor": 2,
+       "upscaler": "500M"}}))
+   EOF
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" --data-binary @request.json > reply.json
+   ```
+
+4. `reply.json` holds the image in `output.data[0].b64_json`, its format in `output.output_format` (PNG by default, WebP when the PNG is too big), the full size in `output.width` and `output.height`, what came back in `output.returned_width` and `output.returned_height`, plus `output.seconds` and `output.vram_peak_mib`. Save the image with:
+
+   ```bash
+   python -c "import base64, json; o = json.load(open('reply.json'))['output']; open('upscaled.' + o['output_format'], 'wb').write(base64.b64decode(o['data'][0]['b64_json']))"
+   ```
+
+</Steps>
+
+<Aside type="note">
+We checked this path on 2026-12-29 on a real RTX 3070 8 GB: we served this backend with `python -m inferencekey.backend.serve`, `/healthz` answered, and one `/process` request (a 512 x 512 image at 2x, 500M) came back as 1024 x 1024 after 0.99 s in the backend. We did not send the sample image of step 3 through this path. The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered GPU worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`, scopes `workload:read` and `workload:write`), a data-plane key (`ik_live_`), your project slug and your worker id. To publish from the command line, also set your tenant id and a dashboard session token. See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   cp .env.example .env       # fill in real values
+   pip install requests       # plus the local SDK build
+   set -a; . ./.env; set +a   # publish.py reads the environment
+   ```
+
+2. Publish the backend once (or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, enlarges one image 4x with the 500M, 100M and 20M networks, writes the results to `outputs/` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py cutout.png  # or no argument: sample-input.png
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("STEPPE_WORKLOAD_SLUG", "steppe-upscaler")
+BACKEND_SLUG = os.environ.get("STEPPE_BACKEND_SLUG", "steppe-upscaler")
+
+mgmt = ManagementClient.from_env()
+# These reach the backend as environment variables.
+keys = ("STEPPE_UPSCALERS", "STEPPE_OFFLOAD", "STEPPE_VRAM_LIMIT_GIB", "PYTORCH_CUDA_ALLOC_CONF")
+backend_env = {k: os.environ[k] for k in keys if os.environ.get(k)}
+spec = WorkloadSpec(
+    name="Steppe 2.1 upscaler",
+    slug=SLUG,
+    model="TensorForger/Steppe-AyVAE-2D",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    # Must match the backend package; text2image puts it behind /v1/images/generations.
+    task_type="text2image",
+    worker_id=os.environ["IK_WORKER_ID"],
+    # The first start installs torch and downloads about 1.4 GB of weights.
+    config={"ready_timeout_secs": 1800, "request_timeout_secs": 600, "env": backend_env},
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=1800)
+```
+
+A call is a JSON request to `POST {base}/endpoint/{project}/steppe-upscaler/v1/images/generations` with the `ik_live_` key, the base64 image, `upscale_factor` and `upscaler`. The answer has the OpenAI images shape (`data[0].b64_json`) plus the sizes and timings. The README has the [full format](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia/README.md#the-request) and shows how to [send a latent](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia/README.md#send-a-latent) from your image generator.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-28 (RTX 3090 24 GB) and 2026-12-29 (real RTX 3070 8 GB). Seconds inside the backend: encode, upscale and decode, without file encoding or network. One image at a time.
+
+| Input to output | Network, decoder | RTX 3090 24 GB | RTX 3070 8 GB | Peak on the RTX 3070 |
+| --- | --- | --- | --- | --- |
+| 512 x 640 to 2048 x 2560, transparent | 500M, high | 4.21 s | 7.63 to 7.69 s | 6,841 MiB |
+| same | 100M, high | 2.76 s | 5.21 s | 6,839 MiB |
+| same | 20M, high | 2.45 s | 4.86 s | 6,669 MiB |
+| same | 20M, medium | 0.36 s | 0.59 s | 3,735 MiB |
+| 1024 x 1024 to 4096 x 4096 | 500M, high | 10.3 to 10.6 s | 18.05 s | 6,585 MiB |
+| 2048 x 2048 to 8192 x 8192 | 500M, high | 43.8 s | 73.0 s | 7,569 MiB |
+| same | 20M, medium | 4.3 s | 7.3 s | 7,569 MiB |
+
+Under PyTorch memory caps on the same RTX 3070 (emulated smaller budgets, not real cards), 500M with the high decoder:
+
+| Budget | 2048 x 2560 | 4096 x 4096 |
+| --- | --- | --- |
+| 5.5 GiB | 7.93 s | 18.16 s |
+| 4 GiB | 8.45 s | 18.97 s |
+| 3 GiB | 8.92 s | 20.81 s |
+| 2 GiB with `STEPPE_OFFLOAD=1` | 9.71 s | out of memory |
+
+- **Small text is the weak point.** On a label we drew, 4x from 512 x 640 turned the ingredients line into invented letters with every network size, decoder and seed we tried. A plain bicubic resize was blurrier but easier to read. From 1024 x 1280 at 2x, every line stayed readable.
+- On the authors' own photos, fur and hair look clearly sharper than bicubic, but bicubic scored higher on PSNR and SSIM on every photo we measured against the original. The authors claim a better patch FID, which we did not measure.
+- A 1024 x 1280 latent from FLUX.2 Klein took 0.24 s to translate and 5.03 s in all to become 2048 x 2560 on the RTX 3070, and 22.5 s to become 4096 x 5120.
+- Ready after `ensure()` on a fresh worker: 39.5 s on the RTX 3090 and 170.5 s on the RTX 3070, about 137 s of it building the Python environment.
+
+## Troubleshooting
+
+- **Small print comes out as invented letters.** The input has too few pixels for it, and another seed, decoder or network size did not repair it. Start from a bigger picture and enlarge once: 1024 x 1280 at 2x kept every line of our label. Have a person check any text.
+- **HTTP 413 on InferenceKey.** The request body is too large. Keep the input under about 2 MB: send WebP, or JPEG for photos without transparency.
+- **HTTP 504 although the model has finished.** On a slow link between the worker and the platform the request can time out while a large answer is still travelling. We hit this on the RTX 3070 worker. Ask for `"output_format": "webp"`. In our case a fresh worker connection and a free link also cleared it: the same requests then took 9 to 12 s.
+- **The result is smaller than expected, or WebP and not PNG.** An answer must stay under about 3.3 MB of base64. A bigger PNG comes back as WebP and, if that is still too big, as a smaller preview (`returned_width` smaller than `width`). Add `crop` to get one region at 100 %, or `save_full: true` to keep the whole PNG on the worker's disk.
+- **Out of memory at 4096 x 4096 with a very small budget.** It failed under a 2 GiB cap even with `STEPPE_OFFLOAD=1`. A 3 GiB cap was the smallest that worked at that size.
+- **SDXL or SD 1.5 latents give garbled small print.** We saw it with both, and part of the damage was already in the picture their own VAE decodes.
+
+## FAQ
+
+**How much GPU memory does Steppe need?** 8 GB runs everything we tried, up to 8192 x 8192, with a 7,569 MiB peak on a real RTX 3070. The codec picks its tile size to fit, so a bigger card shows a bigger peak. Under an emulated 3 GiB cap it still made a 4096 x 4096 image.
+
+**Can I use Steppe commercially?** Steppe and AyVAE-2D are MIT. If you send latents from another model, the translator weights follow the licence of that model's VAE: read the [model card](https://huggingface.co/TensorForger/Steppe-AyVAE-2D) first.
+
+**Can Steppe upscale a FLUX or Qwen-Image latent directly?** Yes. Send the final latent as a safetensors file and name its VAE in `source`. We ran it with real FLUX.2 Klein latents. For FLUX.1, Qwen-Image, Qwen-Image 2.1, Ming-Image 0.2, SDXL and SD 1.5 we encoded our own label with the VAE each one uses, without running the generator. SD 3.5, MiniMax-H3-Image, KVAE-2D-3.0 and dinac3_96 also have a translator and were not tested.
+
+**Does it work with the OpenAI API?** On InferenceKey it sits behind `/v1/images/generations` and answers in the OpenAI images shape, but the request body is its own: a base64 `image` (or `latents` and `source`), `upscale_factor` and `upscaler`. Send it with `requests` or `curl`, as `main.py` and the README do.
+
+## Read more
+
+<LinkCard title="Full write-up: 8192-pixel pictures on an 8 GB card, and the small print it garbled" href="https://inferencekey.com/research/steppe-one-step-latent-upscaler" description="The label test, the authors' photos, the FLUX.2 Klein latents and the memory ladder." />
+<LinkCard title="Video: Steppe makes small AI images 4x bigger, but it scrambled our small print" href="https://www.youtube.com/watch?v=EIQRmmhUwbQ" description="The deploy and the results on an RTX 3070, on screen." />
+<LinkCard title="The example on GitHub" href="https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/steppe-2-1-latent-upscaler-custom-backend-private-nvidia" description="backend.py, main.py and the numbers we measured." />
+<LinkCard title="Steppe on Hugging Face" href="https://huggingface.co/TensorForger/Steppe-AyVAE-2D" description="The authors' model card, weights and licence." />

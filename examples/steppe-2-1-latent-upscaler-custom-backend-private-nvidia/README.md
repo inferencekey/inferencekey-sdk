@@ -25,6 +25,8 @@ deploys it on your NVIDIA worker.
   1.4 GB of weights for the default size.
 - Backend: custom (`steppe-upscaler`)   Policy: `fixed`
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy Steppe](https://docs.inferencekey.com/en/deploy/steppe/).
+
 ## What we measured (2026-12-28 and 2026-12-29)
 Seconds inside the backend (encode, upscale and decode; no file encoding, no
 network). One image at a time.
