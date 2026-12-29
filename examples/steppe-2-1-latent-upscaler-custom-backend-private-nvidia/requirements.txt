@@ -1,0 +1,15 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker into the
+# backend's own venv). The client side (main.py) only needs the SDK and
+# `requests`, see README.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The authors' standalone package, pinned to the commit we tested (2.1.0).
+steppe @ https://github.com/TensorForger/ComfyUI-Steppe/archive/cc222d13a104fa80c2729422766076dccc12e586.tar.gz
+torch==2.14.1
+numpy
+safetensors>=0.4
+huggingface_hub>=0.23
+hf_xet
+Pillow>=10.0
