@@ -1,0 +1,15 @@
+# Requirements of the CUSTOM BACKEND (installed by the worker into the
+# backend's own venv). The client side (main.py) only needs the SDK and
+# `requests`, see README.
+
+# InferenceKey SDK runtime: provides `python -m inferencekey.backend.serve`.
+inferencekey
+
+# The authors measured PyTorch 2.16 more than twice as fast as 2.8 on this
+# model. The CUDA 13.2 build needs a CUDA 13 driver on the host.
+torch @ https://download-r2.pytorch.org/whl/cu132/torch-2.16.0%2Bcu132-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=1c5c9113f63258c0924db0dddaae8086df8e1bccfbec0bb1b8e67d14641f4872
+
+# The authors' package, pinned. It has no release on PyPI.
+pixrenderer @ https://github.com/Enderfga/PixRenderer/archive/f2363cd255ea9f1f3fa7cd761b9e918e38488116.tar.gz
+pillow>=10
+hf_xet
