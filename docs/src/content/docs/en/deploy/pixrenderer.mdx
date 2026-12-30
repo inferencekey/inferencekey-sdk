@@ -1,0 +1,237 @@
+---
+title: How to deploy PixRenderer
+description: "Deploy PixRenderer (grey boxes to finished video) on one 24 GB or 16 GB NVIDIA GPU: self-hosted or on InferenceKey. Tested on RTX 4090 and RTX 5080."
+sidebar:
+  label: PixRenderer (grey boxes to video)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**PixRenderer** by Guian Fang and co-authors (Apache-2.0) is a 5B video model built on Wan2.2-TI2V-5B. You give it a rough "structure" video (grey boxes, depth, coloured masks, lines or skeletons) and a prompt, and it draws the finished video over it: 1280 x 704 at 24 frames per second, in blocks of 12 frames, with no VAE. This guide deploys its streaming variant on one NVIDIA GPU in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-30 on a real RTX 4090 24 GB and a real RTX 5080 16 GB. It is slower than real time on both.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU. 24 GB runs it as released (real RTX 4090: 21,894 MiB peak for 6 seconds of video). 16 GB runs it with three changes: `PIXR_LOW_VRAM=1`, `PIXR_INT8=1` and `fast` (real RTX 5080: 13,974 MiB). Without `fast` the 16 GB card ran out of memory. An emulated 11.2 GiB limit also ran out of memory, so we tried no real 12 GB card. |
+| **Driver** | A CUDA 13 driver, 580 or newer (the backend installs PyTorch for CUDA 13.2). |
+| **Disk** | About 22 GB of weights, half of it the Wan2.2 text encoder, plus a Python environment with PyTorch, whose size we did not record. |
+| **Python** | CPython 3.12 for the backend, with torch 2.16.0 and the authors' package pinned to commit `f2363cd2`. The client scripts need Python 3.9 or newer. |
+| **Inputs** | A structure video (MP4, under about 1.4 MB on InferenceKey) and one paragraph that describes the finished video. Optional: a first frame or a reference image. |
+| **Licence** | Apache-2.0 for the weights, which are not gated. The model card says about half of the training clips are public, and the others come from sources whose terms limit use to non-commercial research or do not allow redistribution. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia/backend.py) | The custom backend: downloads the streaming weights and the text encoder, loads the authors' package, draws the clip block by block and returns the MP4 in parts. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, PyTorch 2.16 for CUDA 13.2, the authors' `pixrenderer` package at the tested commit, ...). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, renders one clip, checks it and saves it to `outputs/`. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`flat-greybox.mp4`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia/flat-greybox.mp4) | The sample structure video: a 6-second walk through a flat we built from 122 grey boxes (not a real property). |
+| [`flat-prompt.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia/flat-prompt.txt) | The prompt that describes the finished flat. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia/.env.example) | The variables `main.py` and `publish.py` read, with placeholders, plus the optional backend settings. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia/.gitignore) | Keeps `.env`, `dist/` and `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia/README.md) | The full request format, every option and the numbers we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment and install the backend's dependencies. The SDK is the `inferencekey` line and it is not on PyPI yet, so install the [local build](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/CONTRIBUTING.md#4-depending-on-the-sdk) in the environment first:
+
+   ```bash
+   python3.12 -m venv .venv && . .venv/bin/activate
+   # install the local SDK build here
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start downloads about 22 GB to the Hugging Face cache:
+
+   ```bash
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:PixRendererBackend
+   ```
+
+   On a 16 GB card, set `PIXR_LOW_VRAM=1` and `PIXR_INT8=1` in the environment before you start it, and add `"fast": true` to the request below.
+
+3. Wait until it is ready, then send the structure video in base64 and the prompt. `max_frames` renders only the start: 45 frames here, or leave it out for the whole clip.
+
+   ```bash
+   curl -s http://127.0.0.1:8099/healthz   # 200 once setup() has finished
+   ```
+
+   ```bash
+   python - <<'EOF' > request.json
+   import base64, json
+   b64 = lambda p: base64.b64encode(open(p, "rb").read()).decode()
+   print(json.dumps({"id": "clip-1", "input": {
+       "structure_b64": b64("flat-greybox.mp4"),
+       "prompt": open("flat-prompt.txt").read(),
+       "max_frames": 45}}))
+   EOF
+
+   curl -s -X POST http://127.0.0.1:8099/process \
+     -H "Content-Type: application/json" --data-binary @request.json > reply.json
+   ```
+
+4. `reply.json` holds the MP4 in `output.mp4_b64`, in parts of 2 MB (`output.parts` says how many), plus the timings and the peak memory on the card. If the clip is not ready after 240 seconds, `output.status` is `running` and you ask again with its `clip_id`. This saves the whole file in both cases:
+
+   ```bash
+   python - <<'EOF'
+   import base64, hashlib, json, urllib.request
+
+   def ask(body):
+       req = urllib.request.Request("http://127.0.0.1:8099/process",
+           json.dumps({"id": "clip-1", "input": body}).encode(), {"Content-Type": "application/json"})
+       return json.load(urllib.request.urlopen(req, timeout=300))["output"]
+
+   out = json.load(open("reply.json"))["output"]
+   while out["status"] == "running":
+       out = ask({"clip_id": out["clip_id"]})
+   if out["status"] != "done":
+       raise SystemExit(out["error"])
+   mp4 = base64.b64decode(out["mp4_b64"])
+   for n in range(1, out["parts"]):
+       mp4 += base64.b64decode(ask({"clip_id": out["clip_id"], "part": n})["mp4_b64"])
+   assert hashlib.sha256(mp4).hexdigest() == out["mp4_sha256"]
+   open("finished.mp4", "wb").write(mp4)
+   EOF
+   ```
+
+</Steps>
+
+<Aside type="note">
+We checked this path on 2026-12-30 on a real RTX 4090 24 GB, with this exact `backend.py`, the sample video and prompt, and the weights already on disk: `python -m inferencekey.backend.serve` was healthy after 10 seconds, and one 45-frame `/process` request finished. The Python environment was the one an InferenceKey worker had built from the same `requirements.txt`, not one made by hand with `pip`. We checked the script of step 4 only against a stand-in for the model. We did not start the 16 GB settings by hand: those numbers come from an InferenceKey worker. The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered GPU worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`), a data-plane key (`ik_live_`), your project slug and your worker id. To publish from the command line, also set your tenant id and a dashboard session token. See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   cp .env.example .env       # fill in real values
+   pip install requests       # plus the local SDK build
+   set -a; . ./.env; set +a   # publish.py reads the environment
+   ```
+
+2. Publish the backend once (or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, renders the clip, writes it to `outputs/` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py --seed 1    # renders flat-greybox.mp4 with flat-prompt.txt
+   ```
+
+   Your own scene: `python main.py --structure boxes.mp4 --prompt-file look.txt`. On a 16 GB card, set `PIXR_LOW_VRAM=1` and `PIXR_INT8=1` in `.env` and add `--fast`.
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = os.environ.get("PIXR_WORKLOAD_SLUG", "pixrenderer")
+BACKEND_SLUG = os.environ.get("PIXR_BACKEND_SLUG", "pixrenderer")
+
+mgmt = ManagementClient.from_env()
+# These reach the backend as environment variables.
+keys = ("PIXR_LOW_VRAM", "PIXR_INT8", "PIXR_VRAM_LIMIT_GIB", "PYTORCH_CUDA_ALLOC_CONF")
+spec = WorkloadSpec(
+    name="PixRenderer grey box to video",
+    slug=SLUG,
+    model="Enderfga/PixRenderer",
+    backend=BACKEND_SLUG,  # a custom backend slug instead of a Backend enum
+    # Must match the backend package; text2image puts it behind /v1/images/generations.
+    task_type="text2image",
+    worker_id=os.environ["IK_WORKER_ID"],
+    # The first start installs PyTorch and downloads about 22 GB of weights.
+    config={
+        "ready_timeout_secs": 3600,
+        "request_timeout_secs": 330,
+        "env": {k: os.environ[k] for k in keys if os.environ.get(k)},
+    },
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is a JSON request to `POST {base}/endpoint/{project}/pixrenderer/v1/images/generations` with the `ik_live_` key, `structure_b64` and `prompt`. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia/README.md#the-request) has every field, and how to ask again for a long clip and fetch the MP4 in parts.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-30, real cards, one clip at a time, one run each. "Drawing" leaves out reading the prompt, encoding the MP4 and the network. The clip is the 6-second flat (145 frames) unless the row says otherwise.
+
+| Card | Settings | Drawing | Peak on the card |
+| --- | --- | --- | --- |
+| RTX 4090 24 GB | as released, 4 steps | 26.6 s (5.4 fps) | 21,894 MiB |
+| RTX 4090 24 GB | `fast`, prompt already read | 20.7 s (7.0 fps) | 18,614 MiB |
+| RTX 4090 24 GB | low VRAM, 8-bit, 4 steps | 29.1 s | 17,342 MiB |
+| RTX 4090 24 GB | as released, 20-second clip (481 frames) | 91.2 s | 23,199 MiB |
+| RTX 5080 16 GB | low VRAM, 8-bit, `fast` | 31.6 s | 13,974 MiB |
+| RTX 5080 16 GB | same, 20-second clip | 104.6 s | 15,168 MiB |
+| RTX 5080 16 GB | low VRAM, 8-bit, 4 steps | out of memory | |
+
+Smaller budgets, emulated on the RTX 4090 with a PyTorch memory cap (`PIXR_VRAM_LIMIT_GIB`), not real cards. All use `PIXR_LOW_VRAM=1`:
+
+| Cap | Weights | `fast` | 4 steps |
+| --- | --- | --- | --- |
+| 19 GiB | 16-bit | 20.7 s | out of memory |
+| 15 GiB | 8-bit | 22.8 s | out of memory |
+| 15 GiB | 16-bit | out of memory | not run |
+| 11.2 GiB | 8-bit | out of memory | out of memory |
+
+- **It is not live on these cards.** The video plays at 24 frames per second and the RTX 4090 draws 5.4, about 4.4 times slower than real time.
+- **The layout holds.** In the daytime clip about 88 % of the edges of the boxes have an edge of the finished video within 3 pixels (35 to 41 % when we compare frames that do not match). It is our own simple metric: it says the edges are kept, not that the picture is right.
+- **Long shots break.** The 20-second clip was good for about the first 8 to 10 seconds. Then a bare wall got ghost picture frames and the harbour outside the window turned into stripes.
+- Ready after `ensure()` on a fresh worker: 59.3 s on the RTX 4090 and 360.9 s on the RTX 5080 (another host, most of it building the Python environment). Reading a new prompt added 7.8 to 11.8 s on the RTX 4090; a repeated prompt adds nothing.
+
+## Troubleshooting
+
+- **`CUDA out of memory` on a 16 GB card.** The three changes are needed together: `PIXR_LOW_VRAM=1`, `PIXR_INT8=1` and `fast`. Low VRAM alone does not lower the 4-step peak, because that peak is the video memory of the model and not the text encoder. The worker kept working after the error.
+- **HTTP 503 on the first request when you self-host.** The model is still loading. Wait until `/healthz` answers 200.
+- **HTTP 413 on InferenceKey.** The request body is over 2 MB, and base64 adds a third. Keep the structure video under about 1.4 MB: a 1.6 MB file failed, and the same clip recompressed to 1.08 MB passed.
+- **The answer says `running` and has no video.** A call waits up to 240 s. Ask again with `{"clip_id": "..."}`, as `main.py` does.
+- **Ghost objects or stripes in a long shot.** We have no fix. Our 6-second clips did not show it, so keep shots short and check them.
+- **The prompt asks for a painting and you get a photo.** "Hand-painted animation film" gave the right colours and still looked like a photo, also with a painted reference image. The authors' painted example starts from a painted first frame (`first_frame_b64`), which we did not try on our flat.
+- **Wrong colours or garbled details.** Try another seed: seed 0 gave a beige armchair where the prompt asked for tan leather, and seed 1 got it right. The same seed gave a different room on the other GPU model.
+
+## FAQ
+
+**How much GPU memory does PixRenderer need?** 24 GB as released: 21,894 MiB at peak for 6 seconds of video and 23,199 MiB for 20 seconds, on a real RTX 4090. With low VRAM, 8-bit weights and `fast`, the 6-second clip peaked at 13,974 MiB on a real RTX 5080 16 GB.
+
+**Does PixRenderer run on a 12 GB card?** Not in our test. Under an emulated 11.2 GiB limit it ran out of memory even with 8-bit weights, low VRAM and `fast`. We did not try a real 12 GB card.
+
+**Can PixRenderer render in real time?** Not on one of these cards: 5.4 frames per second on the RTX 4090 as released, 7.0 with `fast`. The authors report 25.65 on two workstation GPUs with 8-bit weights, but neither those weights nor the two-GPU mode are released. This example also takes a whole clip per request, not a live feed.
+
+**Can I use PixRenderer commercially?** The weights are Apache-2.0. Part of the training clips come from sources with non-commercial terms, so read the [model card](https://huggingface.co/Enderfga/PixRenderer) first.
+
+## Read more
+
+<LinkCard title="Full write-up: PixRenderer draws a 6-second video from grey boxes in 27 seconds" href="https://inferencekey.com/research/pixrenderer-video-without-vae-one-gpu" description="The test flat, the looks, the long shot that broke and the memory ladder." />
+<LinkCard title="Video: PixRenderer turns grey boxes into a finished flat" href="https://www.youtube.com/watch?v=wQci4SXqK7E" description="The deploy and the results on screen, including the 20-second shot that fails." />
+<LinkCard title="The example on GitHub" href="https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/pixrenderer-greybox-to-video-custom-backend-private-nvidia" description="backend.py, main.py, the sample boxes and the numbers we measured." />
+<LinkCard title="PixRenderer on Hugging Face" href="https://huggingface.co/Enderfga/PixRenderer" description="The authors' model card, weights and licence." />

@@ -20,6 +20,8 @@ weights at revision `92099874`). It loads the **streaming** variant only.
   weights, half of it the Wan2.2 text encoder.
 - Backend: custom (`pixrenderer`)   Policy: `fixed`
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy PixRenderer](https://docs.inferencekey.com/en/deploy/pixrenderer/).
+
 ## What we measured (2026-12-30)
 The 6-second clip of this example (145 frames), one at a time:
 
