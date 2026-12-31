@@ -1,0 +1,240 @@
+---
+title: How to deploy Ming-Image-0.2-Design-Layer
+description: "Deploy Ming-Image-0.2-Design-Layer (flat picture to RGBA layers) on a 16 or 80 GB GPU: self-hosted or on InferenceKey. Tested on RTX 2000 Ada and A100."
+sidebar:
+  label: Ming-Image-0.2 Layer (picture to layers)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Ming-Image-0.2-Design-Layer** by inclusionAI (MIT) splits a flat poster, drawing or photo into separate transparent pictures. You say what goes on each layer, with one sentence per layer or a box around the object, and you get one RGBA picture per layer, with the hidden parts painted in. This guide deploys it on one NVIDIA GPU in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2026-12-31 on a real A100 80 GB, a real L4 24 GB and a real RTX 2000 Ada 16 GB.
+
+This page is about the model that splits pictures. Ming-Image-0.2-Design, which creates pictures from text, is a different model.
+
+## What you need
+
+The example has two backends in one file, with the same request and the same answer. Pick one by the size of your card:
+
+| | Small card (`--small`) | 80 GB card (default) |
+| --- | --- | --- |
+| **Backend** | `ming-image-layer-small` | `ming-image-layer` |
+| **Code** | Headless ComfyUI v0.50.0 | The authors' [Ming-Image](https://github.com/inclusionAI/Ming-Image) code, at a pinned commit |
+| **Weights on disk** | About 19 GB: [Comfy-Org](https://huggingface.co/Comfy-Org/Ming-Image) files (int8 image model, 4-bit text encoder) | 65.2 GB, BF16 |
+| **GPU** | Real RTX 2000 Ada 16 GB: 15,948 MiB at peak. Real L4 24 GB: 22,378 MiB. Lower limits passed only as emulated caps. | Real A100 80 GB: up to 60,381 MiB at `resolution` 512, and 80,763 MiB with 7 layers at 1024 |
+| **Python** | CPython 3.12 | CPython 3.11 |
+
+And for both:
+
+| | |
+| --- | --- |
+| **Driver** | 595 is the NVIDIA driver version we tested. |
+| **RAM** | On a small card, ComfyUI keeps in RAM what does not fit on the GPU. Our host had 251 GB. We did not test 16 or 32 GB of RAM. |
+| **Disk** | The weights above, plus a Python environment with PyTorch, whose size we did not record. |
+| **Inputs** | One picture, with a ratio between 1:4 and 4:1, and a list of layers from front to back. The last one is the background. |
+| **Licence** | MIT for the weights and the authors' code, not gated. ComfyUI, which the small backend downloads, is GPL-3.0. |
+
+The authors validated the model on one GPU with 80 GiB of memory.
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/ming-image-design-layer-decompose-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia/backend.py) | The two custom backends: `MingLayerSmallBackend` (ComfyUI) and `MingLayerBackend` (the authors' code). Each downloads its weights, reads the request and returns the layers. |
+| [`requirements-small.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia/requirements-small.txt) | Dependencies of the small-card backend. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia/requirements.txt) | Dependencies of the 80 GB backend. |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, splits a poster by sentences and by boxes, and saves the layers to `outputs/`. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`sample-poster.png`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia/sample-poster.png) | The sample picture: a poster we drew for an invented festival. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia/.env.example) | The variables `main.py` and `publish.py` read, with placeholders, plus the optional backend settings. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia/.gitignore) | Keeps `dist/` and `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia/README.md) | The full request format, every option and the numbers we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform. These steps use the small-card backend.
+
+<Steps>
+
+1. Create a virtual environment and install the backend's dependencies. The SDK is the `inferencekey` line and it is not on PyPI yet, so install the [local build](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/CONTRIBUTING.md#4-depending-on-the-sdk) in the environment first:
+
+   ```bash
+   python3.12 -m venv .venv && . .venv/bin/activate
+   # install the local SDK build here
+   pip install -r requirements-small.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start downloads ComfyUI and about 19 GB of weights to `~/.cache/inferencekey/ming-image-layer` (`MING_WORKDIR` moves it):
+
+   ```bash
+   python -m inferencekey.backend.serve \
+     --port 8099 \
+     --backend backend:MingLayerSmallBackend
+   ```
+
+   On an 80 GB card you can serve the authors' code instead: Python 3.11, `requirements.txt` and `--backend backend:MingLayerBackend`. The request is the same.
+
+3. Wait until it is ready, then send the picture and the layers. Here, two boxes and the rest. Boxes are `[x0, y0, x1, y1]`, from 0 to 999, whatever the size of the picture:
+
+   ```bash
+   curl -s localhost:8099/healthz   # 503 while it loads, 200 once it is ready
+   ```
+
+   ```bash
+   cat > body.json <<EOF
+   {"image": "$(base64 -w0 sample-poster.png)",
+    "layers": [{"description": "The sailing boat.", "bbox": [120, 565, 522, 860]},
+               {"description": "The lighthouse.", "bbox": [755, 345, 890, 700]},
+               "The remaining background."]}
+   EOF
+   (printf '{"id": "1", "input": '; cat body.json; printf '}') > job.json
+   curl -s -X POST localhost:8099/process -H 'Content-Type: application/json' -d @job.json -o layers.json
+   ```
+
+4. `layers.json` holds one item per layer in `output.data`: the picture (`b64_json`), its `index`, the `description`, the `bounds` in pixels and the `coverage`. This saves each one to a file:
+
+   ```bash
+   python - <<'EOF'
+   import base64, json
+
+   out = json.load(open("layers.json"))["output"]
+   ext = "png" if out["output_format"] == "png" else "webp"  # WebP when PNG does not fit in the answer
+   for item in out["data"]:
+       with open(f"layer-{item['index']:02d}.{ext}", "wb") as f:
+           f.write(base64.b64decode(item["b64_json"]))
+       print(item["index"], item["description"], item["bounds"], item["coverage"])
+   EOF
+   ```
+
+</Steps>
+
+<Aside type="note">
+We checked this path on 2026-12-31 on a real RTX 2000 Ada 16 GB, with this exact `backend.py` and the weights already on disk: `python -m inferencekey.backend.serve` with `MingLayerSmallBackend` was healthy after 7 seconds, and one `/process` request with two boxes and the rest came back in 50.6 seconds with its three layers. The Python environment was the one an InferenceKey worker had built from the same `requirements-small.txt`, not one made by hand with `pip`. We checked the script of step 4 only against a stand-in answer, not on the GPU. We did not start `MingLayerBackend` by hand: its numbers come from an InferenceKey worker. The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered GPU worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`), a data-plane key (`ik_live_`), your project slug and your worker id. To publish from the command line, also set your tenant id and a dashboard session token. See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   cp .env.example .env              # fill in real values
+   pip install requests pillow       # plus the local SDK build
+   set -a; . ./.env; set +a          # publish.py reads the environment
+   ```
+
+2. Publish the backend once (or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py --small
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, splits the sample poster twice (seven sentences, then two boxes), writes the layers to `outputs/` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py --small
+   ```
+
+   Your own picture, front to back, background last: `python main.py --small my.png "the logo" "the headline" "the background"`. Leave out `--small` in both commands for the authors' code on an 80 GB card.
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+small = True  # main.py sets it from --small
+backend = "ming-image-layer-small" if small else "ming-image-layer"
+
+mgmt = ManagementClient.from_env()
+# Reaches the backend as env vars, plus how long the worker waits for
+# setup() (venv + 65 GB or 19 GB of weights + load) and for one call.
+keys = ("MING_MEMORY_MODE", "MING_VRAM_LIMIT_GIB", "MING_DIT", "MING_TEXT_ENCODER", "MING_COMFY_ARGS")
+config = {
+    "ready_timeout_secs": 3600, "request_timeout_secs": 900,
+    "env": {k: os.environ[k] for k in keys if os.environ.get(k)},
+}
+spec = WorkloadSpec(
+    name="Ming-Image layer splitter",
+    slug=backend,
+    model="Comfy-Org/Ming-Image" if small else "inclusionAI/Ming-Image-0.2-Design-Layer",
+    backend=backend,  # a custom backend slug instead of a Backend enum
+    # Must match the backend package; text2image puts it behind /v1/images/generations.
+    task_type="text2image",
+    worker_id=os.environ["IK_WORKER_ID"],
+    config=config,
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is a JSON request to `POST {base}/endpoint/{project}/ming-image-layer-small/v1/images/generations` with the `ik_live_` key, and the same `body.json` as in Option 1. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia/README.md#the-request) has every field.
+
+## What we measured
+
+On InferenceKey workers, 2026-12-31, real cards, 12 steps, one request at a time. The time is the GPU time of one request, without the network.
+
+| Request | Output | A100 80 GB, default | RTX 2000 Ada 16 GB, `--small` |
+| --- | --- | --- | --- |
+| Our poster, 7 layers | 448 x 576 | 35 s | 79 s |
+| Same, 2 boxes and the rest | 448 x 576 | 17 s | 46 s |
+| Our mascot, 9 parts | 448 x 576 | 44 s | 98 to 103 s |
+| The authors' character, 11 parts | 430 x 576 | 51 s | 110 s |
+| Our poster, 7 layers, `resolution` 1024 | 896 x 1152 | 265 s | 468 s |
+| Ready after `ensure()`, fresh worker | | 345 s | 73 s |
+
+The L4 24 GB, with `--small`, took 53 s for the 7 layers at 448 x 576 and was ready 206 s after `ensure()`.
+
+Smaller budgets, emulated on the RTX 2000 Ada with a PyTorch memory cap (`MING_VRAM_LIMIT_GIB`), not real cards. All use `--small` and the 7 layers at 448 x 576:
+
+| Cap for PyTorch | Seen on the card | Time |
+| --- | --- | --- |
+| 11 GiB | 12,398 MiB | 84.1 s |
+| 7.3 GiB | 8,622 MiB | 84.5 s |
+| 5.3 GiB | 6,094 MiB | 84.6 s |
+
+- **The cuts are clean, most of the time.** We drew the poster in separate layers, so we could compare. At 448 x 576 on the A100, the overlap with the true layer (IoU, 1.00 is perfect) was 0.90 to 1.00 for the six objects. On the RTX 2000 Ada it was 0.86 to 0.98 for five of them, and 0.53 for the lighthouse, because the hills came along in that layer.
+- **Things can land on the wrong layer. We saw it on the A100 and on the 16 GB card.** On another poster, the A100 put loose amplifier cables in the guitar layer. At 896 x 1152, the 16 GB card put the whole sea in the lighthouse layer with seed 42, and gave a clean layer with seed 1.
+- **The layers are redrawn, not copied.** Stacked again they were very close to our poster (30.6 to 35.7 dB PSNR), not identical. Small print suffers most.
+- We ran each case once or twice, so these are examples and not failure rates.
+
+## Troubleshooting
+
+- **An object brings part of the background with it, or lands on another layer.** Try another seed: it fixed our lighthouse at 896 x 1152. The stacked picture still looks right when this happens, so open each layer.
+- **HTTP 504 `inference_timeout` on InferenceKey.** The endpoint waits 300 s at most, whatever `request_timeout_secs` says. Seven layers at `resolution` 1024 took 468 s on the 16 GB card and hit it. On the A100 the same call came back in 288 s. Ask for fewer layers, use 512, or self-host.
+- **Out of memory at `resolution` 1024 on an 80 GB card.** We did not hit it, but seven layers already filled the A100 (80,763 MiB). We did not try more.
+- **The request is refused because of its size.** Keep the whole body under 2 MB on InferenceKey. Base64 adds a third, so send a JPEG if the PNG is too big.
+- **The layers come back as WebP.** They did not fit in the answer as PNG. `output_format` says which format you got.
+- **The output is smaller than your picture.** The model works at about 512 or 1024 pixels, whatever you send. Our poster came back at 896 x 1152 at most.
+- **`CUDA unknown error` when the backend starts.** We saw it on one RTX 4090 machine whose CUDA did not work. It was the machine and not the model, so we have no RTX 4090 numbers.
+
+## FAQ
+
+**How much GPU memory does Ming-Image-0.2-Design-Layer need?** With the authors' BF16 weights, up to 60,381 MiB at `resolution` 512 and 80,763 MiB with 7 layers at 1024, on a real A100 80 GB. With the quantized files on ComfyUI it ran on a real 16 GB card, with 15,948 MiB at peak.
+
+**Does Ming-Image-0.2-Design-Layer run on an 8 GB card?** It looks possible, but we did not test a real one. With PyTorch capped at 5.3 GiB, the 16 GB card showed 6,094 MiB in use and took 84.6 s for 7 layers at 448 x 576. How it behaves with little RAM is also untested.
+
+**Can I use Ming-Image-0.2-Design-Layer commercially?** The weights and the authors' code are MIT, which allows commercial use. Read the [model card](https://huggingface.co/inclusionAI/Ming-Image-0.2-Design-Layer) and check that you have the rights to the pictures you split.
+
+**Can I edit the text of a layer?** Not as text. Each layer is a picture, so you replace the whole layer with your own, in your own font. That is how we changed the date on our poster.
+
+## Read more
+
+<LinkCard title="Full write-up: Ming-Image Layer splits a flat poster into 7 transparent layers" href="https://inferencekey.com/research/ming-image-layer-editable-cutouts" description="The test poster, the layers that went wrong, the edits we made and the memory ladder." />
+<LinkCard title="Video: Ming-Image-0.2 pulls a flat poster into 7 layers" href="https://www.youtube.com/watch?v=E9PMmSJXvp0" description="The deploy and the results on screen, including the pieces that land on the wrong layer." />
+<LinkCard title="The example on GitHub" href="https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/ming-image-design-layer-decompose-custom-backend-private-nvidia" description="backend.py, main.py, the sample poster and the numbers we measured." />
+<LinkCard title="Ming-Image-0.2-Design-Layer on Hugging Face" href="https://huggingface.co/inclusionAI/Ming-Image-0.2-Design-Layer" description="The authors' model card, weights and licence." />

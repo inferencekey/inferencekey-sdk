@@ -23,6 +23,8 @@ backends** in one file, with the same request and response:
   the one we tested, and the host needs RAM for the 19 GB of weights
 - Backend: custom   Policy: `fixed`
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy Ming-Image-0.2-Design-Layer](https://docs.inferencekey.com/en/deploy/ming-image-0-2-design-layer/).
+
 ## What we measured (2026-12-31)
 GPU seconds for one request, 12 steps, one at a time:
 
