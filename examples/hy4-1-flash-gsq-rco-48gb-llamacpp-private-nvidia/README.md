@@ -61,6 +61,9 @@ HY41_EXTRA_ARGS="--n-cpu-moe 29 -t 10" python main.py   # 24 GB
 HY41_EXTRA_ARGS="--n-cpu-moe 37 -t 12" python main.py   # 16 GB
 ```
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy
+Hy4.1 flash](https://docs.inferencekey.com/en/deploy/hy4-1-flash/).
+
 ## Which GPU do I need?
 
 Measured on 2027-01-01 through the InferenceKey endpoint, one request at a time,

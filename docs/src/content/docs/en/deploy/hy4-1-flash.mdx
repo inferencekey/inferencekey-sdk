@@ -1,0 +1,256 @@
+---
+title: How to deploy Hy4.1 flash
+description: "Deploy Hy4.1 flash 220B with llama.cpp on one 48, 24 or 16 GB NVIDIA GPU: self-hosted or on InferenceKey. Tested on A40, RTX 4090 and RTX A4000."
+sidebar:
+  label: Hy4.1 flash (documents and tools)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Hy4.1 flash** by Tencent (Tencent Hy License 1.0) is an open-weights model that reads text and images and writes text: a 220B-parameter mixture of experts with about 12B active per token. 63.5B of those parameters are **Engram**, a lookup table of two- and three-token phrases that can stay on disk. This guide serves the smallest GGUF build by ISTA-DASLab, `IQ2_XXS`, where a search picked the quantization type of every tensor for an average of 2.25 bits per weight. It runs with llama.cpp on **one** NVIDIA GPU in two ways, both with the InferenceKey SDK example: **self-hosted**, running `llama-server` by hand, and **on InferenceKey**, with `ensure()`. We tested it on 2027-01-01 on a real A40 48 GB, a real RTX 4090 24 GB and a real RTX A4000 16 GB.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU. With 48 GB, all the experts fit on the card (45,247 MiB at peak on an A40). With 24 GB (RTX 4090) or 16 GB (RTX A4000, the smallest card we tried), part of the experts go to system RAM. All three are real cards. No card under 16 GB was tried. |
+| **System RAM** | With the 16 GB settings the server held 38.2 GB of file data in RAM, on a host with a 62 GB limit. We did not try any host with less than 50 GB. |
+| **Disk** | About 175 GB, on an SSD: 44.41 GB for the model, 126.72 GB for the Engram table and 0.78 GB for the vision projector. |
+| **Runtime** | llama.cpp **b13880**, prebuilt `ubuntu-cuda-13.5-x64` build, plus the CUDA runtime libraries of the same release, and a CUDA 13 driver. Any other version needs the `--ple` option and the `Q1_0` type. Python 3.9 or newer for the example. |
+| **Which checkpoint** | [`ISTA-DASLab/Hy4.1-flash-GSQ-RCO-GGUF`](https://huggingface.co/ISTA-DASLab/Hy4.1-flash-GSQ-RCO-GGUF), build `IQ2_XXS`. The other three builds are larger and we did not run them. |
+| **Licence** | Tencent Hy License 1.0, based on Apache 2.0 with extra terms for large companies that sell access to models (see the FAQ). |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia). It puts the model to work as the orders desk of a fictional marine supplier.
+
+| File | What it does |
+| --- | --- |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/main.py) | Deploys the model on InferenceKey with `ensure()`, builds a web page from a CSV, checks a scan against an order, finds clauses in a long agreement, handles a late delivery with four tools, saves `outputs/` and deletes the workload. |
+| [`prepare_worker.sh`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/prepare_worker.sh) | Installs the prebuilt llama.cpp b13880 and its CUDA runtime libraries, lists the GPUs it sees and downloads the model files. |
+| [`deliveries.csv`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/deliveries.csv) | 30 rows of fictional deliveries for the web page. |
+| [`delivery-note-scan.png`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/delivery-note-scan.png) | A noisy scan of a fictional delivery note, with four planted differences. |
+| [`purchase-order.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/purchase-order.txt) | The order the scan is compared with. |
+| [`supply-agreement.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/supply-agreement.txt) | A fictional 16,982-token supply agreement. |
+| [`truth.json`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/truth.json) | The right answers, used to grade the runs. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/.env.example) | The variables `main.py` reads: tokens, project, worker id, context, extra flags, steps. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/requirements.txt) | Client side: `requests`, and a note on the SDK build. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/.gitignore) | Keeps `outputs/` and `.env` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/README.md) | The numbers we measured, the settings for each card, the optional drafter and troubleshooting. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+This path runs the engine directly: llama.cpp's `llama-server` serves an OpenAI-compatible API on your own machine, with no account and no platform. The SDK comes in on Option 2.
+
+<Steps>
+
+1. Install the prebuilt llama.cpp b13880 with its CUDA runtime and download the model files (about 172 GB). The two variables are only the folders they go to. The script installs the `hf` downloader with `pip` if you do not have it, so use a virtual environment:
+
+   ```bash
+   python3 -m venv .venv && . .venv/bin/activate
+   INFERENCEKEY_RUNTIME_DIR=$PWD/runtime HY41_DIR=$PWD/models bash prepare_worker.sh
+   ```
+
+   Before the download, the script prints the list of devices. Your GPU must be in it: without the CUDA runtime the server starts and silently runs on the CPU.
+
+2. Start `llama-server` with the example's command. On a 48 GB card:
+
+   ```bash
+   ./runtime/llamacpp/b13880/llama-server -m models/Hy4.1-flash-GSQ-RCO-IQ2_XXS.gguf \
+     --ple models/Hy4.1-flash-Engram-BF16.gguf --lazy-mode on \
+     --alias hy41-flash -ngl 999 -fit off -fa on -c 32768 -np 1 \
+     -b 2048 -ub 2048 --jinja --temp 0.9 --top-p 1.0 \
+     --mmproj models/mmproj-Hy4.1-flash-Q8_0.gguf \
+     --host 127.0.0.1 --port 8080
+   ```
+
+   On a smaller card, add one of these to the same command. `--n-cpu-moe` keeps the experts of the first layers in system RAM, and `-t` is the number of CPU threads:
+
+   ```bash
+   --n-cpu-moe 29 -t 10   # 24 GB
+   --n-cpu-moe 37 -t 12   # 16 GB
+   ```
+
+   `--ple` loads the Engram table and `--lazy-mode on` reads its rows from disk when a token needs them.
+
+3. Wait until `curl -s http://127.0.0.1:8080/health` returns `{"status":"ok"}`. Then `pip install openai` and compare the example's scan with its purchase order:
+
+   ```python
+   import base64
+   from pathlib import Path
+
+   from openai import OpenAI
+
+   SCAN_PROMPT = (
+       "The image is a scan of a delivery note. Below is our purchase order for the same ten lines. Compare every line on part number, "
+       "quantity, unit price and best-before date, and find every place where the note differs from the order. Also add up the quantity "
+       "column exactly as printed on the note.\n"
+       'Reply with one JSON object and nothing else: {"mismatches": [{"line": "", "field": '
+       '"part_number|quantity|unit_price|best_before", "on_note": "", "in_order": ""}], "total_pieces_on_note": 0}\n\n'
+   )
+   client = OpenAI(base_url="http://127.0.0.1:8080/v1", api_key="unused")
+   img = base64.b64encode(Path("delivery-note-scan.png").read_bytes()).decode()
+   r = client.chat.completions.create(
+       model="hy41-flash",
+       messages=[{"role": "user", "content": [
+           {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{img}"}},
+           {"type": "text", "text": SCAN_PROMPT + Path("purchase-order.txt").read_text()}]}],
+       temperature=0.9, top_p=1.0, max_tokens=20000,
+   )
+   print(r.choices[0].message.content)
+   ```
+
+4. The answer is one JSON object. The right one has four differences (lines 2, 6, 8 and 9) and 1,063 pieces: compare it with `truth.json`. The model thinks before it answers; to turn that off, add `extra_body={"chat_template_kwargs": {"reasoning_effort": "no_think"}}`. With `tools=[...]` it answers with OpenAI `tool_calls`; `main.py` has the full tool loop.
+
+</Steps>
+
+<Aside type="note">
+On 2027-01-01 `llama-server` b13880 ran this model with these settings through the InferenceKey worker, on a real A40, a real RTX 4090 and a real RTX A4000. All the requests we measured went through the InferenceKey endpoint: we did not run Hy4.1 flash by hand on a GPU outside the worker. The test commands on the A40 also had `-t 8`, and the runs for the memory table had `-lv 4` (more logging). By hand we only checked the steps around it, without the real model: that `prepare_worker.sh` puts the files where the commands above look for them (with stand-in downloads), and that the Python call sends the same prompt, image and sampling as `main.py` (against a stand-in server).
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same command runs on your registered NVIDIA worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. On the worker host, once, as the user the worker runs as, install llama.cpp b13880 where the worker looks for it and download the model files:
+
+   ```bash
+   bash prepare_worker.sh
+   ```
+
+2. On your machine, fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`), a data-plane key (`ik_live_`), your project slug and your worker id. See [Tokens](/en/quickstart/tokens/).
+
+   ```bash
+   cp .env.example .env              # fill in your tokens, project and worker id
+   pip install -r requirements.txt   # plus the local SDK build, see ../CONTRIBUTING.md
+   set -a; . ./.env; set +a
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until `llama-server` serves, runs the calls, saves `outputs/` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it). Run the line for your card:
+
+   ```bash
+   python main.py                                          # 48 GB
+   HY41_EXTRA_ARGS="--n-cpu-moe 29 -t 10" python main.py   # 24 GB
+   HY41_EXTRA_ARGS="--n-cpu-moe 37 -t 12" python main.py   # 16 GB
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` for the built-in `llamacpp` backend. The worker adds host and port to the command:
+
+```python
+import os
+
+from inferencekey import (
+    Backend,
+    ExecutionPolicy,
+    ManagementClient,
+    WorkloadSpec,
+)
+
+MODEL = "ISTA-DASLab/Hy4.1-flash-GSQ-RCO-GGUF"
+BUILD = os.environ.get("HY41_BUILD", "IQ2_XXS")
+# Where prepare_worker.sh put the files, on the worker.
+DIR = os.environ.get("HY41_DIR", "/opt/inferencekey/models/hy41-flash")
+TAG = os.environ.get("HY41_LLAMACPP_TAG", "b13880")
+CONTEXT = int(os.environ.get("HY41_CONTEXT", "32768"))
+PARALLEL = int(os.environ.get("HY41_PARALLEL", "1"))
+IMAGES = os.environ.get("HY41_IMAGES", "1") == "1"  # 0 = no vision projector, a bit more free memory
+EXTRA = os.environ.get("HY41_EXTRA_ARGS", "")  # e.g. "--n-cpu-moe 24" keeps the experts of 24 layers in system RAM
+
+# The worker adds host and port; do not hard-code --port.
+COMMAND = (
+    f"INFERENCEKEY_LLAMACPP_TAG={TAG} INFERENCEKEY_LLAMACPP_ASSET=ubuntu-cuda-13.5-x64 "
+    f"llama-server -m {DIR}/Hy4.1-flash-GSQ-RCO-{BUILD}.gguf --ple {DIR}/Hy4.1-flash-Engram-BF16.gguf --lazy-mode on "
+    f"--alias hy41-flash -ngl 999 -fit off -fa on -c {CONTEXT} -np {PARALLEL} "
+    # -ub 2048: an image is decoded in one micro-batch, and our scan is about 1,600 tokens.
+    f"-b 2048 -ub 2048 --jinja --temp 0.9 --top-p 1.0"
+)
+if IMAGES:
+    COMMAND += f" --mmproj {DIR}/mmproj-Hy4.1-flash-Q8_0.gguf"
+if EXTRA:
+    COMMAND += " " + EXTRA
+
+SLUG = os.environ.get("HY41_SLUG", "hy41-flash")
+
+mgmt = ManagementClient.from_env()
+spec = WorkloadSpec(
+    name="Hy4.1 flash 220B",
+    slug=SLUG,
+    model=MODEL,
+    backend=Backend.LLAMACPP,
+    command=COMMAND,
+    task_type="text2text",
+    # Pin to your NVIDIA worker. Never hard-code the id.
+    worker_id=os.environ["IK_WORKER_ID"],
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is an OpenAI chat request to `POST {base}/endpoint/{project}/hy41-flash/v1/chat/completions` with the `ik_live_` key (images as `image_url` parts, tools as OpenAI `tools`, `reasoning_effort` in `chat_template_kwargs`), or `DataClient.from_env().endpoint("hy41-flash").generate_text(...)` from the SDK. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia/README.md#run) has the run commands and the settings for each card.
+
+## What we measured
+
+On InferenceKey workers, 2027-01-01, three real cards, through the endpoint of a local InferenceKey manager, one request at a time, with Tencent's sampling (temperature 0.9, top_p 1.0). Thinking on, except for the web page. Synthetic data, few runs.
+
+| What | A40 48 GB | RTX 4090 24 GB | RTX A4000 16 GB |
+| --- | --- | --- | --- |
+| Configuration, 32K context, images on | all experts on the GPU | `--n-cpu-moe 29` | `--n-cpu-moe 37` |
+| GPU memory peak | 45,247 MiB | 23,134 MiB (one sample read 23,525) | 14,763 MiB |
+| Speed, 1,024 tokens of prose | 41 tok/s (measured at 64K) | 21.4 tok/s | 12.0 tok/s |
+| Scan against the order | 27.7 to 36.5 s | 59.1 s | 100.1 s |
+| Three clauses in a 16,982-token agreement | 39.0 s | 63.5 s | 114.5 s |
+| Web page from a CSV, thinking off | 87.6 to 100.3 s | not run with these settings | cut at 300 s |
+
+- **Ready** 16.6 to 24.2 s after `ensure()`, with the files and the engine already on disk. The download took 107 to 220 s on three data-centre hosts.
+- **Right answers, all cards together:** scan 10 of 10, agreement 8 of 8. Five of the six finished web pages worked. The other one was blank.
+- **Tool loop:** 8 of 12 without a stop rule, on the A40 and the RTX 4090. 9 of 9 with one extra sentence in the system prompt (`AGENT_RULE` in `main.py`), all on the RTX A4000. So we cannot separate the rule from the card.
+- We did not run the full-precision model, so we cannot say whether the quantization causes the blank page or the loops.
+
+48 GB is tight. This is what fitted on the A40, where llama.cpp could use 45,490 MiB:
+
+| Context | Images | `-ub` | Result |
+| --- | --- | --- | --- |
+| 32K | on the GPU | 2048 | works, 45,247 MiB (default) |
+| 32K | on the CPU | 2048 | works, 44,113 MiB; about 27 s to the first token of a new image, against 3 |
+| 64K | on the CPU | 2048 | works, 44,897 MiB |
+| 64K | on the GPU | 2048 | loads, then the server dies on the first image |
+| 96K | off | 2048 | does not load |
+| 96K | off | 512 | works, 44,714 MiB, 40.4 tok/s |
+
+## Troubleshooting
+
+- **The server dies on the first image, or InferenceKey answers `backend_unreachable` after one.** The card ran out of memory. It happened on the A40 with a 64K context and the vision projector on the GPU. Go back to `-c 32768`, or add `--no-mmproj-offload` to process images on the CPU.
+- **`failed to allocate compute buffers` while loading.** The context is too large for the card. For 96K on 48 GB we had to leave images out and use `-b 512 -ub 512` (`HY41_IMAGES=0` in the example). On a smaller card, raise `--n-cpu-moe`.
+- **The server is ready but very slow, with 0 MiB on the GPU.** The CUDA runtime libraries are missing and llama.cpp fell back to the CPU. Run `prepare_worker.sh` again and check that it lists your GPU.
+- **On InferenceKey, a long answer stops with `error decoding response body`.** The worker cut the request at its default limit of 300 s. It cut the web page on the RTX A4000, and one on the A40 with thinking on. Turn thinking off for long outputs, as `main.py` does for the page. The workload setting `config={"request_timeout_secs": ...}` raises the limit; we read that in the worker's code and did not test it with this model.
+- **The model keeps searching and never acts.** In three of our tool runs it searched the agreement again and again, with new words each time, until our limit of eight turns. Keep `AGENT_RULE` and a turn limit in your own loop. Our mock tool returns the same clause for any topic, which feeds the loop.
+- **A generated web page is blank.** One unquoted CSS variable in the JavaScript (`stroke:var(--accent)`) stopped the whole script. Open every page before you share it.
+
+## FAQ
+
+**How much GPU memory does Hy4.1 flash need?** The 2.25-bit `IQ2_XXS` build peaked at 45,247 MiB on an A40 48 GB with a 32K context and images on. With part of the experts in system RAM it peaked at 14,763 MiB on an RTX A4000 16 GB.
+
+**Does Hy4.1 flash run on a 24 GB or 16 GB card?** Yes, on a real RTX 4090 at 21.4 tok/s and on a real RTX A4000 at 12.0 tok/s, against 41 on the A40. Both need system RAM for the experts, and the CPU and memory speed matter as much as the card. On the 16 GB card the web page did not finish within 300 s.
+
+**Can I use Hy4.1 flash commercially?** The Tencent Hy License 1.0 is based on Apache 2.0, with extra terms for large companies that sell access to models. Quantized versions count as derivative works, so the same terms apply to this build. Read the [licence](https://huggingface.co/tencent/Hy4.1-flash/blob/main/LICENSE) before you ship.
+
+**Does it work with the OpenAI API?** Yes. `llama-server` serves `/v1/chat/completions` with images as `image_url` parts, and with `--jinja` tool calls come back as OpenAI `tool_calls`. Our scans and tool loops used that format through the InferenceKey endpoint.
+
+## Read more
+
+<LinkCard title="Full write-up: Hy4.1 flash at 2.25 bits on one 48 GB card" href="https://inferencekey.com/research/hy4-1-flash-searched-quant-48gb" description="How the search spends the bits, the blank page, the tool loop and the memory ladder." />
+<LinkCard title="Video: Hy4.1 flash on one card" href="https://www.youtube.com/watch?v=JolUmJ1Pi4M" description="The deploy, the tasks and two web pages side by side." />
+<LinkCard title="The example on GitHub" href="https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/hy4-1-flash-gsq-rco-48gb-llamacpp-private-nvidia" description="main.py, the inputs, the answers and the numbers we measured." />
+<LinkCard title="Hy4.1 flash on Hugging Face" href="https://huggingface.co/tencent/Hy4.1-flash" description="Tencent's model card, weights and licence." />
+<LinkCard title="The GGUF used here" href="https://huggingface.co/ISTA-DASLab/Hy4.1-flash-GSQ-RCO-GGUF" description="ISTA-DASLab's four builds, the Engram table, the vision projector and the drafter." />
