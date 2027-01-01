@@ -1,0 +1,52 @@
+---
+title: Update a worker
+description: Update one worker, or all the outdated ones, from the Workers page, and load your models again afterwards.
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+When a worker does not run the current worker program, its card on the **Workers** page shows a warning triangle and an **Update** button. You need to be an admin of the tenant that owns the worker.
+
+<Aside type="caution" title="Your own Python engines restart">
+Updating the worker restarts your own Python engines ([custom backends](/en/guides/custom-backends/)), if you use them: they do not answer for some seconds and then come back on their own. Update when they have no requests waiting.
+</Aside>
+
+## Update one worker
+
+<Steps>
+
+1. In the [dashboard](https://cloud.inferencekey.com), open **Platform Management** and then the **Workers** tab.
+
+2. Find the card of the worker and select **Update**. The button is disabled while the worker is offline. A worker on your own machine also needs at least one project assigned.
+
+3. Read the message and confirm with **Update**. A worker on your own machine first finishes the requests in progress. A worker with the **Cloud** badge restarts right away.
+
+4. Wait while the card shows **Updating…**. When the update ends, a message says so, and the triangle and the button go away.
+
+5. After updating, reload your models to apply the engine changes. See [Load a model again](#load-a-model-again).
+
+</Steps>
+
+If the card shows **Update failed**, the reason is below it. Fix the cause and select **Update** again.
+
+## Update all the outdated workers
+
+With at least one outdated worker online, the top of the page shows **Update all outdated** with the number of workers. Select it and confirm with **Update all**.
+
+The workers update one at a time: the next one starts when the previous one is back online. At the first failure it stops, and the remaining workers are not touched. Keep the page open until it ends, because the page is what starts each update.
+
+After updating, reload your models to apply the engine changes. See [Load a model again](#load-a-model-again).
+
+## Load a model again
+
+You need write permission in the project. Do this for each model, at a time when it can stop: **the model does not answer while it loads**.
+
+<Steps>
+
+1. Open the project, then the **Live Flow** tab, and select the card of the workload.
+
+2. In the panel that opens, select **Restart backend**. The button is disabled if no worker serves the workload.
+
+3. Read the message and confirm with **Restart backend**. The model restarts on every worker that serves it. If other workloads share the same engine process, they restart with it.
+
+</Steps>
