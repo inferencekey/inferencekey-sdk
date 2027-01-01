@@ -1,0 +1,52 @@
+---
+title: Actualizar un worker
+description: Actualiza un worker, o todos los que estén desactualizados, desde la página Workers, y vuelve a cargar tus modelos después.
+---
+
+import { Aside, Steps } from "@astrojs/starlight/components";
+
+Cuando un worker no ejecuta el programa vigente, su tarjeta en la página **Workers** muestra un triángulo de aviso y un botón **Update**. Tienes que ser administrador del tenant al que pertenece el worker.
+
+<Aside type="caution" title="Tus propios motores Python se reinician">
+Al actualizar el worker se reinician tus propios motores Python ([custom backends](/es/guides/custom-backends/)), si los usas: durante unos segundos no responden y después vuelven solos. Actualiza cuando no tengan peticiones en espera.
+</Aside>
+
+## Actualizar un worker
+
+<Steps>
+
+1. En el [panel](https://cloud.inferencekey.com), abre **Platform Management** y después la pestaña **Workers**.
+
+2. Busca la tarjeta del worker y pulsa **Update**. El botón está desactivado mientras el worker no tiene conexión. Un worker en tu propia máquina necesita además al menos un proyecto asignado.
+
+3. Lee el mensaje y confirma con **Update**. Un worker en tu propia máquina termina antes las peticiones en curso. Un worker con la etiqueta **Cloud** se reinicia al momento.
+
+4. Espera mientras la tarjeta muestra **Updating…**. Cuando la actualización termina, un mensaje lo indica y desaparecen el triángulo y el botón.
+
+5. Después de actualizar, vuelve a cargar tus modelos para aplicar los cambios del motor. Mira [Volver a cargar un modelo](#volver-a-cargar-un-modelo).
+
+</Steps>
+
+Si la tarjeta muestra **Update failed** (o **Last update failed**, al volver a abrir la página), el motivo aparece debajo. Corrige la causa y pulsa **Update** otra vez.
+
+## Actualizar todos los workers desactualizados
+
+Si hay al menos un worker desactualizado con conexión, arriba en la página aparece **Update all outdated** con el número de workers. Púlsalo y confirma con **Update all**.
+
+Los workers se actualizan de uno en uno: el siguiente empieza cuando el anterior vuelve a tener conexión. Con el primer fallo se detiene y los workers restantes no se tocan. Deja la página abierta hasta que termine, porque es la página la que lanza cada actualización.
+
+Después de actualizar, vuelve a cargar tus modelos para aplicar los cambios del motor. Mira [Volver a cargar un modelo](#volver-a-cargar-un-modelo).
+
+## Volver a cargar un modelo
+
+Necesitas permiso de escritura en el proyecto. Hazlo con cada modelo, en un momento en que pueda parar: **el modelo no responde mientras se carga**.
+
+<Steps>
+
+1. Abre el proyecto, después la pestaña **Live Flow**, y pulsa la tarjeta del workload.
+
+2. En el panel que se abre, pulsa **Restart backend**. El botón está desactivado si ningún worker sirve el workload.
+
+3. Lee el mensaje y confirma con **Restart backend**. El modelo se reinicia en todos los workers que lo sirven. Si otros workloads comparten el mismo proceso del motor, se reinician con él.
+
+</Steps>
