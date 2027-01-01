@@ -1,0 +1,31 @@
+month,carrier,deliveries,on_time,goods_value_eur
+2026-06,Fjordline,181,172,49775
+2026-06,Kestrel Freight,230,210,54510
+2026-06,Osprey Vans,62,56,16306
+2026-06,Tern Parcel,130,124,33410
+2026-06,Gannet Cargo,236,191,46728
+2026-07,Fjordline,202,188,60398
+2026-07,Kestrel Freight,97,93,22698
+2026-07,Osprey Vans,101,87,19493
+2026-07,Tern Parcel,75,71,14325
+2026-07,Gannet Cargo,79,62,17854
+2026-08,Fjordline,234,224,37908
+2026-08,Kestrel Freight,64,61,19776
+2026-08,Osprey Vans,190,163,47120
+2026-08,Tern Parcel,173,159,42904
+2026-08,Gannet Cargo,94,74,28106
+2026-09,Fjordline,202,190,64236
+2026-09,Kestrel Freight,73,68,19637
+2026-09,Osprey Vans,81,70,20007
+2026-09,Tern Parcel,231,220,60522
+2026-09,Gannet Cargo,215,167,31605
+2026-10,Fjordline,224,220,42336
+2026-10,Kestrel Freight,229,208,53128
+2026-10,Osprey Vans,236,205,51684
+2026-10,Tern Parcel,89,83,20025
+2026-10,Gannet Cargo,153,119,43758
+2026-11,Fjordline,188,177,44556
+2026-11,Kestrel Freight,170,152,24820
+2026-11,Osprey Vans,116,103,17516
+2026-11,Tern Parcel,159,147,46905
+2026-11,Gannet Cargo,86,69,16856
