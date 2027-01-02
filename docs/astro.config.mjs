@@ -32,15 +32,8 @@ export default defineConfig({
         replacesTitle: true,
       },
       favicon: "/favicon.svg",
-      customCss: ["./src/styles/brand.css"],
+      customCss: ["./src/styles/fonts.css", "./src/styles/brand.css"],
       head: [
-        {
-          tag: "link",
-          attrs: {
-            rel: "stylesheet",
-            href: "https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap",
-          },
-        },
         // Open Graph / social preview image (brand asset).
         {
           tag: "meta",
