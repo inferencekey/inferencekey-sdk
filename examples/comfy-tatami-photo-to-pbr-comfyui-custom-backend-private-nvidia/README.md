@@ -18,6 +18,9 @@ that runs a headless ComfyUI v0.50.0 inside the worker's own venv.
 - Disk: 30 GB of weights plus the environment
 - Backend: custom   Policy: `fixed`
 
+Step-by-step guide, self-hosted or on InferenceKey: [How to deploy
+Comfy Tatami](https://docs.inferencekey.com/en/deploy/comfy-tatami/).
+
 ## What we measured (2027-01-02)
 GPU seconds for the five maps of one picture, one request at a time. The first
 request after a start takes 5 to 15 s more.

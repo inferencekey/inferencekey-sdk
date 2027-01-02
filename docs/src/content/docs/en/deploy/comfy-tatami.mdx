@@ -1,0 +1,221 @@
+---
+title: How to deploy Comfy Tatami
+description: "Deploy Comfy Tatami (one photo to five PBR maps) on a 16 GB NVIDIA GPU: self-hosted or on InferenceKey. Tested on RTX 2000 Ada, A5000 and PRO 4000."
+sidebar:
+  label: Comfy Tatami (photo to PBR maps)
+---
+
+import { Aside, Steps, LinkCard } from "@astrojs/starlight/components";
+
+**Comfy Tatami** by Alexis Rolland and Comfy Org (Apache-2.0) turns one flat, top-down picture of a surface into the maps a 3D program needs: basecolor, normal, height, roughness and ambient occlusion. It is a set of five LoRAs for Qwen-Image-Edit-2509, one per map, with one denoising step each and no prompt. This guide deploys it on one NVIDIA GPU in two ways, both with the InferenceKey SDK: **self-hosted**, with the SDK's backend runtime on your own machine, and **on InferenceKey**, with `ensure()`. We tested it on 2027-01-02 on a real RTX 2000 Ada 16 GB, a real RTX PRO 4000 Blackwell 24 GB and a real RTX A5000 24 GB.
+
+If you only need it by hand, on one computer, the authors' template in ComfyUI is the shorter path. This guide is for calling it from other programs.
+
+## What you need
+
+| | |
+| --- | --- |
+| **GPU** | One NVIDIA GPU. The smallest real card we ran has 16 GB (RTX 2000 Ada, 15,918 MiB at peak for 1024 px). Lower limits, down to 3.5 GiB, passed only as emulated caps on that same card. No limit we tried failed, so we do not know the real minimum. |
+| **RAM** | Plan for 32 GB of system RAM. What does not fit on the card waits there: ComfyUI held about 25 GB at the 3.5 GiB cap. We did not test a machine with 16 GB. |
+| **Driver** | 595 is the NVIDIA driver version we tested. |
+| **Disk** | 30 GB of weights, plus a Python environment with PyTorch, whose size we did not record. |
+| **Python** | CPython 3.12 for the backend, which runs a headless ComfyUI v0.50.0 with torch 2.14.1. The client scripts need Python 3.10 or newer. |
+| **Inputs** | One top-down picture of a surface, in soft and even light. |
+| **Licence** | Apache-2.0 for the weights. ComfyUI, which the backend downloads, is GPL-3.0. |
+
+## Get the code
+
+Everything is in one folder of the SDK repository:
+[`examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia`](https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia).
+
+| File | What it does |
+| --- | --- |
+| [`backend.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia/backend.py) | The custom backend: downloads ComfyUI and the weights, runs the authors' workflow with the maps you ask for and returns them. |
+| [`requirements.txt`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia/requirements.txt) | The backend's dependencies (`inferencekey`, PyTorch 2.14.1, what ComfyUI v0.50.0 needs, ...). |
+| [`main.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia/main.py) | Deploys it on InferenceKey with `ensure()`, sends your pictures and saves the maps to `outputs/`. |
+| [`publish.py`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia/publish.py) | Packages `backend.py` and uploads it to your tenant as a custom backend. |
+| [`sample-tiles.jpg`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia/sample-tiles.jpg) | The sample picture: a CC0 photo of a tile mosaic from Wikimedia Commons. |
+| [`.env.example`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia/.env.example) | The variables `main.py` and `publish.py` read, with placeholders, plus the optional backend settings. |
+| [`.gitignore`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia/.gitignore) | Keeps `dist/` and `outputs/` out of git. |
+| [`README.md`](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia/README.md) | The full request format, every option and the numbers we measured. |
+
+```bash
+git clone --depth 1 https://github.com/inferencekey/inferencekey-sdk.git
+cd inferencekey-sdk/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia
+```
+
+## Option 1: self-host it without InferenceKey
+
+The SDK's backend runtime serves `backend.py` on your own GPU, the same way an InferenceKey worker runs it, with no account and no platform.
+
+<Steps>
+
+1. Create a virtual environment and install the backend's dependencies. The SDK is the `inferencekey` line:
+
+   ```bash
+   python3.12 -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+2. Serve the backend on a loopback port. The first start downloads ComfyUI and 30 GB of weights to `~/.cache/inferencekey/comfy-tatami` (`TATAMI_WORKDIR` moves it):
+
+   ```bash
+   python -m inferencekey.backend.serve --port 8099 --backend backend:TatamiBackend
+   ```
+
+3. In another terminal, in the same folder, wait until it is ready. Then send the picture and the maps you want:
+
+   ```bash
+   curl -s localhost:8099/healthz   # 503 while it loads, 200 once it is ready
+   ```
+
+   ```bash
+   cat > body.json <<EOF
+   {"image": "$(base64 -w0 sample-tiles.jpg)", "maps": ["normal", "height"]}
+   EOF
+   (printf '{"id": "1", "input": '; cat body.json; printf '}') > job.json
+   curl -s -X POST localhost:8099/process -H 'Content-Type: application/json' -d @job.json -o maps.json
+   ```
+
+   Leave out `maps` to get all five. If your picture is not a repeating tile, add `"seamless": false`: by default the model blends its opposite edges.
+
+4. `maps.json` holds one item per map in `output.data`: its name (`map`), its type (`mime`) and the picture (`b64_json`). Height is a 16-bit PNG. This saves each one to a file:
+
+   ```bash
+   python3 - <<'EOF'
+   import base64, json
+
+   out = json.load(open("maps.json"))["output"]
+   for item in out["data"]:
+       ext = "png" if item["mime"] == "image/png" else "jpg"  # JPEG when PNG does not fit in the answer
+       with open(f"{item['map']}.{ext}", "wb") as f:
+           f.write(base64.b64decode(item["b64_json"]))
+       print(item["map"], item["mime"])
+   print(out["width"], out["height"], out["seconds"], "s", out["vram_card_mib"], "MiB")
+   EOF
+   ```
+
+</Steps>
+
+<Aside type="note">
+We checked this path on 2027-01-02 on a real RTX 2000 Ada 16 GB, with this exact `backend.py` and the weights already on disk: `python -m inferencekey.backend.serve` was healthy after 8 seconds, and the first `/process` request, for the normal and height maps, came back in 25.9 seconds. The Python environment was the one an InferenceKey worker had built, not one made by hand with `pip`. We checked the commands of steps 3 and 4 only against a stand-in for the model, not on the GPU. The runtime binds `127.0.0.1` only; put your own proxy in front if other machines must reach it.
+</Aside>
+
+## Option 2: deploy it on InferenceKey with the SDK
+
+On InferenceKey the same `backend.py` runs on your registered GPU worker, behind an authenticated endpoint, and `ensure()` creates or updates the workload from code.
+
+<Steps>
+
+1. Fill in `.env` from `.env.example`: an SDK token (`ik_sdk_`), a data-plane key (`ik_live_`), your project slug and your worker id. To publish from the command line, also set your tenant id and a dashboard session token. See [Tokens](/en/quickstart/tokens/). We ran these scripts with the [local build](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/CONTRIBUTING.md#4-depending-on-the-sdk) of the SDK.
+
+   ```bash
+   cp .env.example .env              # fill in real values
+   pip install requests pillow       # plus the local SDK build
+   set -a; . ./.env; set +a          # publish.py reads the environment
+   ```
+
+2. Publish the backend once (or upload `dist/*.tar.gz` from Dashboard, Custom backends):
+
+   ```bash
+   python publish.py
+   ```
+
+3. Deploy and call it. `main.py` runs `ensure()`, waits until the worker is ready, makes the five maps of the sample picture, writes them to `outputs/` and deletes the workload at the end (`IK_KEEP_ALIVE=1` keeps it):
+
+   ```bash
+   python main.py                          # sample-tiles.jpg
+   python main.py my-wall.jpg --no-tile    # your photo, when it is not a repeating tile
+   python main.py my-tile.jpg --size 2048
+   ```
+
+</Steps>
+
+The heart of `main.py` is one `WorkloadSpec` with the custom backend's slug:
+
+```python
+import os
+from inferencekey import ExecutionPolicy, InferenceKeyError, ManagementClient, WorkloadSpec
+
+SLUG = "comfy-tatami"
+
+mgmt = ManagementClient.from_env()
+# Reaches the backend as env vars, plus how long the worker waits for
+# setup() (venv + 30 GB of weights) and for one call.
+keys = ("TATAMI_VRAM_LIMIT_GIB", "TATAMI_COMFY_ARGS")
+config = {
+    "ready_timeout_secs": 3600, "request_timeout_secs": 300,
+    "env": {k: os.environ[k] for k in keys if os.environ.get(k)},
+}
+spec = WorkloadSpec(
+    name="Comfy Tatami material maps",
+    slug=SLUG,
+    model="Comfy-Org/Comfy-Tatami",
+    backend=SLUG,  # a custom backend slug instead of a Backend enum
+    # Must match the backend package; text2image puts it behind /v1/images/generations.
+    task_type="text2image",
+    worker_id=os.environ["IK_WORKER_ID"],
+    config=config,
+    # Private + fixed: one always-on replica on your GPU until delete() runs.
+    execution_policy=ExecutionPolicy.FIXED,
+)
+ref = mgmt.ensure(spec)
+mgmt.wait_until_ready(ref.workload_slug, timeout=3600)
+```
+
+A call is a JSON request to `POST {base}/endpoint/{project}/comfy-tatami/v1/images/generations` with the `ik_live_` key, and the same `body.json` as in Option 1. The [README](https://github.com/inferencekey/inferencekey-sdk/blob/main/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia/README.md#the-request) has every field.
+
+## What we measured
+
+On InferenceKey workers, 2027-01-02, real cards, one request at a time. The times are GPU seconds for the five maps of one picture, without the network.
+
+| Card | 1024 px | 2048 px | Peak on the card, 1024 px | Ready after `ensure()`, with the 30 GB download |
+| --- | --- | --- | --- | --- |
+| RTX 2000 Ada 16 GB (70 W) | 34.3 to 40.3 s | 107.9 to 113.3 s | 15,918 MiB | 79.5 s |
+| RTX PRO 4000 Blackwell 24 GB | 37.9 to 39.1 s | 57.5 and 63.9 s | 22,976 MiB | 78.3 s |
+| RTX A5000 24 GB | 52.8 to 57.1 s | 93.9 s | 23,089 MiB | 81.7 s |
+
+The first request after a start is slower: 44 to 53 s for the round trip at 1024 px.
+
+Smaller budgets, emulated on the RTX 2000 Ada with a PyTorch memory cap (`TATAMI_VRAM_LIMIT_GIB`), not real cards. Five maps at 1024 px:
+
+| Cap for PyTorch | Seen on the card | Time |
+| --- | --- | --- |
+| 11 GiB | 11,374 MiB | 38.3 s |
+| 7.3 GiB | 7,854 MiB | 38.4 s |
+| 5.3 GiB | 5,614 MiB | 35.3 to 37.0 s |
+| 3.5 GiB | 3,694 MiB | 36.4 to 36.5 s |
+
+We compared the maps with the true ones of ten scans from Poly Haven. We sent pictures rendered from those scans, not photos:
+
+- **Things are in the right place, but the relief is often too flat.** On a stone wall the slopes were 0.58 of the real ones. Red brick (0.90) and terracotta (1.04) came out close.
+- **The basecolor was darker than the real one on every scan.** In soft light, the picture we sent was the better colour map.
+- **A shadow leaves the colour map and gets into the height map.** A cast shadow on a wall went from 0.41 to 0.93 of the brightness around it in the basecolor. On a clay floor, the shaded area came out raised in the height map.
+- **Grouping by map saves most of the time on the 24 GB card.** For six pictures in a row with `"maps": ["normal"]`, each map took 1.69 to 2.20 s of GPU time on the RTX PRO 4000, and 5.84 to 6.14 s on the RTX 2000 Ada, without counting the first one.
+
+## Troubleshooting
+
+- **Most of the time is not spent on the map itself.** ComfyUI loads the 20 GB model again for each LoRA. If you have many pictures, ask for the same map for all of them, then for the next map.
+- **A bump where there is nothing.** Look for a shadow or a dark area in the picture: dark can read as high. Take the picture again in soft, even light.
+- **The bumps look inverted in your 3D program.** The normal maps are OpenGL style (green points up). Flip the green channel for a program that expects DirectX.
+- **The maps come back as JPEG.** An answer on InferenceKey holds 8 MB, and five detailed maps do not fit as PNG. `output_format` says which format you got. Height stays a 16-bit PNG, at half size if it must.
+- **HTTP 503 at 2048 px with five maps.** A detailed wall did this to us, because the answer was too big. Ask for one map at a time, as `main.py` does above 1024 px.
+- **The request fails with a big photo.** A 9 MB PNG sent as it was failed. Keep the whole body under 2 MB and send a JPEG. `main.py` shrinks the photo first.
+- **`main.py` waits forever at "checking readiness".** We saw it when we ran it again on a workload that was already serving, kept with `IK_KEEP_ALIVE=1`. The endpoint answers normally, so call it directly, or delete the workload before you run the script again.
+
+## FAQ
+
+**How much GPU memory does Comfy Tatami need?** The smallest real card we ran has 16 GB, with 15,918 MiB at peak for 1024 px. ComfyUI fills the memory it finds: with PyTorch capped at 3.5 GiB on that same card, we saw 3,694 MiB in use and similar times. The system RAM matters more, with about 25 GB held by ComfyUI.
+
+**Does Comfy Tatami run on an 8 GB card?** It looks possible, but we did not test a real one. With PyTorch capped at 7.3 GiB, the 16 GB card showed 7,854 MiB in use and took 38.4 s for five maps. A real 8 GB card with an older, slower bus may be slower.
+
+**Can I use Comfy Tatami commercially?** The weights are Apache-2.0, which allows commercial use. Read the [model card](https://huggingface.co/Comfy-Org/Comfy-Tatami), which also lists the training data, and check that you have the rights to the pictures you send.
+
+**Does Comfy Tatami make a metallic map?** No. It makes basecolor, normal, height, roughness and ambient occlusion.
+
+## Read more
+
+<LinkCard title="Full write-up: Comfy Tatami makes a 3D material from one picture in 38 seconds" href="https://inferencekey.com/research/comfy-tatami-photo-to-pbr-maps" description="The maps against real scans, the shadow that became a bump and the memory ladder." />
+<LinkCard title="Video: Comfy Tatami turns one flat picture into a 3D material" href="https://www.youtube.com/watch?v=haDWB9cGEeQ" description="The results on screen, next to the real scans, and the deploy." />
+<LinkCard title="The example on GitHub" href="https://github.com/inferencekey/inferencekey-sdk/tree/main/examples/comfy-tatami-photo-to-pbr-comfyui-custom-backend-private-nvidia" description="backend.py, main.py, the sample picture and the numbers we measured." />
+<LinkCard title="Comfy Tatami on Hugging Face" href="https://huggingface.co/Comfy-Org/Comfy-Tatami" description="The authors' model card, weights and licence." />
